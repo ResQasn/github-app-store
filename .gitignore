@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# 构建产物（运行时、便携目录、安装包）
+runtime/
+dist/
+build/
+install/
+*.exe
+*.zip
+*.7z
+
+# 翻译模型（按需下载，不进仓库）
+models/
+*.bin
+*.spm
+*.ct2
+
+# 本地状态与缓存
+.ghas/
+*.log
+.DS_Store
+Thumbs.db
