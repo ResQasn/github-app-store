@@ -130,11 +130,41 @@ def check_and_ask(parent: QWidget | None, api, silent: bool = False) -> None:
         dialog = UpdateDialog(info, parent or ctx().window)
         dialog.center_on(parent or ctx().window)
         accepted = dialog.exec_() == QDialog.Accepted
-        if accepted and dialog.download_requested and info.url:
-            ctx().downloads.enqueue_update(info)
-            sources = info.source_list()
-            first = sources[0][0] if sources else "直连"
-            _toast(f"开始下载 {info.latest}（走 {first}，失败自动换线路）", "ok", 3400)
+        if not (accepted and dialog.download_requested):
+            return
+
+        # 主路径：交给独立更新器（update.exe）—— 它会结束主程序、弹自己的进度窗、
+        # 六条线路并发测速、静默安装，装完再把程序拉回来。
+        from .. import updater_launch
+
+        if updater_launch.available():
+            settings = ctx().settings
+            try:
+                from ..theme import make_palette
+
+                accent = make_palette(settings.theme, settings.accent).get("blue", "#2F81F7")
+            except Exception:  # noqa: BLE001
+                accent = "#2F81F7"
+            started, detail = updater_launch.launch(
+                info, dark=(settings.theme == "dark"), accent=accent
+            )
+            if started:
+                _toast("正在重启到更新窗口…", "info", 1500)
+                from PyQt5.QtCore import QTimer
+                from PyQt5.QtWidgets import QApplication
+
+                app = QApplication.instance()
+                if app is not None:
+                    QTimer.singleShot(600, app.quit)
+                return
+            _toast(f"更新器没起来（{detail}），改用普通下载", "warn", 3600)
+
+        if not info.url:
+            return
+        ctx().downloads.enqueue_update(info)
+        sources = info.source_list()
+        first = sources[0][0] if sources else "直连"
+        _toast(f"开始下载 {info.latest}（走 {first}，失败自动换线路）", "ok", 3400)
 
     def fail(exc) -> None:
         if not silent:

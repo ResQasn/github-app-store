@@ -17,6 +17,7 @@ import threading
 
 from .constants import API_ROUTES, GITHUB_API, USER_AGENT, detect_platform
 from . import config as cfg
+from . import memory as _mem
 
 # ---------------------------------------------------------------------------
 # 错误类型
@@ -356,8 +357,15 @@ class GitHubAPI:
         return None
 
     def _cache_put(self, key: str, value: Any) -> None:
-        if len(self._cache) > 160:
-            oldest = sorted(self._cache.items(), key=lambda kv: kv[1][0])[:40]
+        # 上限从 160 降到 80：一个 release 列表就有几十 KB，160 条能吃掉 10 MB+。
+        # 超过 256 KB 的大响应（长更新说明、上百个版本）干脆不进内存，直接读网络/磁盘。
+        try:
+            if len(value) > 256 * 1024 if isinstance(value, str) else False:
+                return
+        except Exception:  # noqa: BLE001
+            pass
+        if len(self._cache) > 80:
+            oldest = sorted(self._cache.items(), key=lambda kv: kv[1][0])[:30]
             for k, _ in oldest:
                 self._cache.pop(k, None)
         self._cache[key] = (time.time(), value)
@@ -492,7 +500,9 @@ class GitHubAPI:
 # 通用 HTTP：头像等二进制资源（带磁盘缓存）
 # ---------------------------------------------------------------------------
 
-_AVATAR_CACHE: dict[str, bytes] = {}
+# 图片原始字节：按总字节封顶（16 MB），超了淘汰最旧的。
+# 以前是个无上限 dict，敲几十次搜索就能攒出几十 MB 且永不释放。
+_AVATAR_CACHE = _mem.BytesLRU(16 * 1024 * 1024)
 
 
 _IMAGE_FALLBACK_HOSTS = (
@@ -547,14 +557,15 @@ def fetch_bytes(url: str, timeout: float = 12.0, settings: cfg.Settings | None =
     """抓一张图（头像 / README 配图）：多候选地址 + 内存 & 磁盘缓存。"""
     if not url:
         return b""
-    if url in _AVATAR_CACHE:
-        return _AVATAR_CACHE[url]
+    grabbed = _AVATAR_CACHE.get(url)
+    if grabbed is not None:
+        return grabbed
 
     digest = hashlib.md5(url.encode("utf-8")).hexdigest()
     cached = cfg.cache_dir("images") / f"{digest}.bin"
     if cached.is_file() and cached.stat().st_size > 0:
         data = cached.read_bytes()
-        _AVATAR_CACHE[url] = data
+        _AVATAR_CACHE.put(url, data)
         return data
 
     proxies = {}
@@ -582,7 +593,7 @@ def fetch_bytes(url: str, timeout: float = 12.0, settings: cfg.Settings | None =
             cached.write_bytes(data)
         except OSError:
             pass
-        _AVATAR_CACHE[url] = data
+        _AVATAR_CACHE.put(url, data)
         return data
 
     if isinstance(last_exc, requests.RequestException):

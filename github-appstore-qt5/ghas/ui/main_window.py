@@ -19,7 +19,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from .. import icons
+from .. import icons, memory
 from .. import nmt
 from ..api import Repo
 from ..constants import APP_NAME, APP_TAGLINE, APP_VERSION
@@ -279,10 +279,44 @@ class MainWindow(FramelessWindow):
         # v1.2.3：不再启动就弹「下载翻译模型」确认框。用户反馈「为什么总是出现这个」——
         # 弹窗改成只在真正点「译成中文」/「下载模型」时才出现，启动路径上一个弹窗都不留。
         # QTimer.singleShot(2600, self._maybe_prompt_model)
+        # 每 20 秒整理一次内存：把头像/图片 LRU 缩到下限并跑一次 gc。
+        # 用户不操作时程序不应该越躺越胖（v1.2.3 实测空闲会爬到 350 MB+）。
+        self._trim_timer = QTimer(self)
+        self._trim_timer.setInterval(20_000)
+        self._trim_timer.timeout.connect(self._trim_memory)
+        self._trim_timer.start()
+
         # 首屏稳定后再静默查一次新版本（放最后，别跟首屏请求抢带宽）
         QTimer.singleShot(6800, self._check_update_quietly)
         # 公共目录同步：别的客户端上架的应用，启动后悄悄拉一次，谁也不用点
         QTimer.singleShot(3600, self._sync_catalog_quietly)
+
+    def _trim_memory(self) -> None:
+        """空闲整理：缓存缩到下限 + 回收 Python 垃圾。"""
+        try:
+            from . import base as base_mod
+            from .. import api as api_mod
+
+            if len(base_mod._PIXMAP_CACHE) > 60:
+                base_mod._PIXMAP_CACHE.shrink(60)
+            imgs = getattr(api_mod, "_AVATAR_CACHE", None)
+            if imgs is not None and hasattr(imgs, "shrink"):
+                imgs.shrink(60)
+            # 看不见的页面把卡片控件全部放掉：卡片池会按上一次搜索的条数留底，
+            # 90 张卡实测占 86 MB，用户其实只在看发现页。
+            from .page_store import RepoGrid
+
+            for page in [self.store_page, *self._lazy_pages.values()]:
+                if page is self.stack.currentWidget():
+                    continue
+                for grid in page.findChildren(RepoGrid):
+                    grid.trim_pool(0)
+            detail = self._lazy_pages.get("detail")
+            if detail is not None and not detail.isVisible():
+                detail.readme.release()
+            memory.release_memory()
+        except Exception:  # noqa: BLE001 - 整理失败不该影响主流程
+            pass
 
     def _sync_catalog_quietly(self, force: bool = False, announce: bool = False) -> None:
         """静默同步公共目录（ghas-catalog）。失败不打扰用户，成功有新条目才轻提示。"""
@@ -347,10 +381,17 @@ class MainWindow(FramelessWindow):
 
         self.stack = QStackedWidget()
         self.store_page = StorePage()
-        self.search_page = SearchPage()
-        self.library_page = LibraryPage()
-        self.publish_page = PublishPage()
-        self.detail_page = DetailPage()
+        # 搜索 / 应用库 / 发布 / 详情四页首屏都看不见，改成第一次进入时才构造。
+        # 四个页面各带几十到上百个控件（卡片、表格、表单），一次全建出来实测要多占
+        # 六七十 MB 常驻内存 —— 而且用户一次会话里常常只看发现页。
+        self._lazy_pages: dict[str, QWidget] = {}
+        self._lazy_slots: dict[str, QWidget] = {}
+        for key, factory in (("search", SearchPage), ("library", LibraryPage),
+                             ("publish", PublishPage), ("detail", DetailPage)):
+            slot = QWidget()
+            self._lazy_slots[key] = slot
+            self._lazy_factories = getattr(self, "_lazy_factories", {})
+            self._lazy_factories[key] = factory
         # 设置页构造最重（外观/账号/线路/翻译四组卡片 + 十几个输入框，约 260 ms），
         # 首屏永远看不到它，先放个占位，第一次点「设置」再建。
         self.settings_page = None
@@ -358,11 +399,11 @@ class MainWindow(FramelessWindow):
         self._skeleton_pages: set[int] = set()
         for page in (
             self.store_page,
-            self.search_page,
-            self.library_page,
-            self.publish_page,
+            self._lazy_slots["search"],
+            self._lazy_slots["library"],
+            self._lazy_slots["publish"],
             self._settings_slot,
-            self.detail_page,
+            self._lazy_slots["detail"],
         ):
             self.stack.addWidget(page)
         right.addWidget(self.stack, 1)
@@ -402,13 +443,54 @@ class MainWindow(FramelessWindow):
         self.titlebar.close_clicked.connect(self.close)
 
         self.store_page.open_repo.connect(self.show_detail)
-        self.search_page.open_repo.connect(self.show_detail)
-        self.publish_page.open_repo.connect(self.show_detail)
-        self.library_page.open_detail.connect(self.open_repo_by_name)
-        self.detail_page.back_requested.connect(self.go_back)
         # 设置页可能还没建（懒加载），等它建好再连
         ctx().downloads.changed.connect(self.sidebar.update_status)
         ctx().store.add_listener(self.sidebar.update_status)
+
+    # ------------------------------------------------------------------ 懒建页面
+    def _ensure_page(self, key: str):
+        """第一次用到某个页面时才构造它，并补上主题与信号。"""
+        page = self._lazy_pages.get(key)
+        if page is not None:
+            return page
+        factory = self._lazy_factories[key]
+        slot = self._lazy_slots.pop(key, None)
+        index = self._page_keys.index(key)
+        if slot is not None:
+            self.stack.removeWidget(slot)
+            slot.deleteLater()
+        page = factory()
+        self.stack.insertWidget(index, page)
+        self._lazy_pages[key] = page
+        self._apply_theme_subtree(page)
+        self._wire_page(key, page)
+        return page
+
+    def _wire_page(self, key: str, page) -> None:
+        if key == "search":
+            page.open_repo.connect(self.show_detail)
+        elif key == "publish":
+            page.open_repo.connect(self.show_detail)
+        elif key == "library":
+            page.open_detail.connect(self.open_repo_by_name)
+        elif key == "detail":
+            page.back_requested.connect(self.go_back)
+
+    @property
+    def search_page(self):
+        return self._ensure_page("search")
+
+    @property
+    def library_page(self):
+        return self._ensure_page("library")
+
+    @property
+    def publish_page(self):
+        return self._ensure_page("publish")
+
+    @property
+    def detail_page(self):
+        return self._ensure_page("detail")
 
     # ------------------------------------------------------------------ 路由
     def navigate(self, key: str) -> None:
@@ -419,6 +501,8 @@ class MainWindow(FramelessWindow):
             return
         if key == "settings":
             self._ensure_settings_page()
+        elif key in self._lazy_factories:
+            self._ensure_page(key)
         index = self._page_keys.index(key)
         if key == "search" and focus:
             self.titlebar.search.setFocus()
@@ -484,8 +568,8 @@ class MainWindow(FramelessWindow):
 
     def _current_page_key(self) -> str:
         page = self.stack.currentWidget() if hasattr(self, "stack") else None
-        for key, widget in (("store", self.store_page), ("search", self.search_page),
-                            ("library", self.library_page), ("publish", self.publish_page)):
+        for key, widget in [("store", self.store_page)] + [
+                (k, w) for k, w in self._lazy_pages.items() if k != "detail"]:
             if page is widget:
                 return key
         return "store"
@@ -503,10 +587,11 @@ class MainWindow(FramelessWindow):
         self.search_page.set_query(text)
 
     def show_detail(self, repo: Repo) -> None:
-        self.stack.setCurrentIndex(self._page_keys.index("detail"))
+        page = self.detail_page  # 触发懒建
+        self.stack.setCurrentWidget(page)
         self._set_page_meta("detail")
         self.sidebar.set_active("")
-        self.detail_page.load(repo)
+        page.load(repo)
 
     def open_repo_by_name(self, full_name: str) -> None:
         self.toast.show_message(f"正在打开 {full_name}", "info", 1600)

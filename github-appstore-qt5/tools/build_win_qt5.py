@@ -232,6 +232,16 @@ def build() -> int:
     if diag.exists():
         shutil.copy2(diag, app / "诊断.bat")
 
+    # 更新器：updater/main.pyw（PyQt5 写的更新窗口）+ update.exe（NSIS 壳，两版共用）
+    updater_dst = DEST / "updater"
+    if (ROOT / "updater" / "main.pyw").is_file():
+        updater_dst.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "updater" / "main.pyw", updater_dst / "main.pyw")
+        shutil.copy2(ROOT / "packaging" / "update.exe", DEST / "update.exe")
+        log("已放入 updater/main.pyw 与 update.exe")
+    else:
+        log("!! 缺少 updater/main.pyw，自更新会不可用")
+
     log(f"runtime {size_of(runtime) / 1024 / 1024:.1f} MB, app {size_of(app) / 1024 / 1024:.1f} MB")
     log(f"总 {size_of(DEST) / 1024 / 1024:.1f} MB → {DEST}")
     return 0

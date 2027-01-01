@@ -86,6 +86,8 @@ class UpdateInfo:
     published_at: str = ""
     digest: str = ""
     sources: list[tuple[str, str]] = field(default_factory=list)
+    # 全量附件（文件名、体积、下载地址）：更新器要按目标系统自己挑，不能在主程序里拍死
+    all_assets: list[tuple[str, int, str]] = field(default_factory=list)
 
     def summary(self) -> str:
         """取更新说明的第一段有内容的文字，用于一行提示。"""
@@ -121,6 +123,11 @@ def check(api: GitHubAPI, full_name: str = UPSTREAM) -> UpdateInfo | None:
         info.url = asset.url
         info.digest = getattr(asset, "digest", "") or ""
         info.sources = accelerated_sources(asset.url)
+    info.all_assets = [
+        (item.name or "", int(item.size or 0), getattr(item, "url", "") or "")
+        for item in (release.assets or [])
+        if (item.name or "").lower().endswith((".exe", ".msi"))
+    ]
     return info
 
 

@@ -244,7 +244,7 @@ class DetailPage(QWidget):
         self._repo: Repo | None = None
         self._releases: list[Release] = []
         # 首屏先来 30 个版本（GitHub 一页最多 100）；不够再点「加载更多」
-        self._release_limit = 30
+        self._release_limit = 12
         self._release_cards: list[ReleaseCard] = []
         self._tab = "about"
         self._palette = make_palette(ctx().settings.theme, ctx().settings.accent)
@@ -457,7 +457,7 @@ class DetailPage(QWidget):
         self._repo = repo
         self._releases = []
         self._release_cards = []
-        self._release_limit = 30
+        self._release_limit = 12
         self._token += 1
         token = self._token
 
@@ -509,6 +509,10 @@ class DetailPage(QWidget):
             self.about_state.set_icon("book", self._palette["muted"])
             return
         self._readme_text = text
+        # 页面已经切走（用户在商店里翻别的应用）就先只留原文，别在后台把 HTML 和
+        # README 图片渲染进一个看不见的文档 —— 那是内存悄悄涨上去的主因。
+        if not self.isVisible():
+            return
         self._apply_readme()
         self.about_state.hide()
         self.readme.show()
@@ -608,6 +612,23 @@ class DetailPage(QWidget):
             button.setProperty("active", "true" if name == key else "false")
             button.style().unpolish(button)
             button.style().polish(button)
+
+    # ------------------------------------------------------------------ 生命周期
+    def hideEvent(self, event):  # noqa: N802 - Qt 接口
+        # 离开详情页立刻把 README 文档里的图片放掉：不清的话来回翻几个应用，
+        # 每份 README 的解码图都压在内存里（实测空闲 20 秒能涨到 350 MB+）。
+        super().hideEvent(event)
+        self.readme.release()
+        # 版本卡片每张带十几个控件，30 张就是几百个；离开时先放掉，回来再按需重建
+        self._clear_releases()
+        self._releases = []
+        self.release_state.show()
+
+    def showEvent(self, event):  # noqa: N802 - Qt 接口
+        super().showEvent(event)
+        # 回来时正文原文还在（_readme_text），重新渲染一次即可；图片走磁盘缓存，很快。
+        if self._readme_text and self.readme.document().isEmpty():
+            self._apply_readme()
 
     def _fit_readme(self, size) -> None:
         height = int(size.height()) + 18

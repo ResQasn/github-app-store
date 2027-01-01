@@ -14,7 +14,7 @@
 !define STAGE "/home/user/tmp/winbuild/stage/GitHubAppStore"
 !define APP "GitHub App Store"
 !define APPID "GitHubAppStore"
-!define VER "1.2.3"
+!define VER "1.2.31"
 !define PUBLISHER "GitHub App Store"
 
 !include "MUI2.nsh"
@@ -87,7 +87,21 @@ Section "主程序（必需，约 180 MB）" SEC_APP
 
   SetOutPath "$INSTDIR"
   SetOverwrite on
-  File /r "${STAGE}\*.*"
+
+  ; 运行时只在缺失时铺：更新时更新窗口（update.exe 拉起的 pythonw）正跑在 runtime 里，
+  ; 覆盖 python38.dll / Qt5 的 dll 会失败，把安装搞成半残。
+  ${IfNot} ${FileExists} "$INSTDIR\runtime\python38.dll"
+    DetailPrint "正在铺 Python 3.8 运行时（只需一次）…"
+    File /r "${STAGE}\runtime\*.*"
+  ${Else}
+    DetailPrint "检测到已有运行时，保留不动（这样更新不会打断正在运行的更新窗口）"
+  ${EndIf}
+
+  RMDir /r "$INSTDIR\app"
+  RMDir /r "$INSTDIR\updater"
+  File /r "${STAGE}\app\*.*"
+  File /r "${STAGE}\updater\*.*"
+  File "${STAGE}\update.exe"
 
   ; 1.1 版留下的快捷方式（那时带 (Qt5) 后缀），升级时一并清掉
   Delete "$SMPROGRAMS\GitHub App Store (Qt5).lnk"

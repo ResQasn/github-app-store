@@ -14,7 +14,7 @@
 !define STAGE "/home/user/tmp/ps6build/stage/GitHubAppStore"
 !define APP "GitHub App Store"
 !define APPID "GitHubAppStore"
-!define VER "1.2.3"
+!define VER "1.2.31"
 !define PUBLISHER "GitHub App Store"
 
 !include "MUI2.nsh"
@@ -93,7 +93,24 @@ Section "主程序（必需，约 210 MB）" SEC_APP
   ${EndIf}
   SetOutPath "$INSTDIR"
   SetOverwrite on
-  File /r "${STAGE}\*.*"
+
+  ; 运行时只在缺失时铺。更新时 update.exe 拉起的更新窗口正跑在 runtime 里，
+  ; 强行覆盖 pythonw.exe / Qt 的 dll 会失败，把安装搞成半残（1.2.3 覆盖安装
+  ; 偶发「装完打不开」就是这里丢的文件）。
+  ${IfNot} ${FileExists} "$INSTDIR\runtime\python312.dll"
+    DetailPrint "正在铺 Python 运行时（只需一次）…"
+    File /r "${STAGE}\runtime\*.*"
+  ${Else}
+    DetailPrint "检测到已有运行时，保留不动（这样更新不会打断正在运行的更新窗口）"
+  ${EndIf}
+
+  ; 程序本体与更新器每次覆盖。这两个目录里没有正在执行的 exe，
+  ; 先删干净再铺，避免旧模块残留。
+  RMDir /r "$INSTDIR\app"
+  RMDir /r "$INSTDIR\updater"
+  File /r "${STAGE}\app\*.*"
+  File /r "${STAGE}\updater\*.*"
+  File "${STAGE}\update.exe"
 
   CreateDirectory "$SMPROGRAMS"
   CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\runtime\pythonw.exe" '"$INSTDIR\app\run.py"' \

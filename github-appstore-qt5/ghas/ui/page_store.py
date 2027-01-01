@@ -118,6 +118,9 @@ class RepoGrid(QWidget):
         self._skeletons = []
 
         total = len(self._data)
+        # 新结果比上次少就把多余卡片放掉，池子不会一路涨到最大那次搜索的规模
+        if len(self._pool) > total + FILL_BATCH:
+            self.trim_pool(total + FILL_BATCH)
         while len(self._pool) < total:  # 池子不够才新建（第一次搜索会建，之后永远不再建）
             card = RepoCard()
             card.clicked.connect(self.open_repo.emit)
@@ -149,6 +152,33 @@ class RepoGrid(QWidget):
 
         self._visible = visible
         add_batch()
+
+    def trim_pool(self, keep: int = 0) -> int:
+        """把闲置的卡片控件销毁掉，只留 keep 张。
+
+        卡片池以前是「只增不减」：搜过大词之后那 48 张卡就一直躺在内存里，
+        即使你已经回到发现页（实测 90 张卡约 86 MB）。空闲整理时对看不见的页面
+        调一次，下次要用再按需重建。
+        """
+        keep = max(0, keep)
+        dropped = 0
+        while len(self._pool) > keep:
+            card = self._pool.pop()
+            dropped += 1
+            try:
+                card.hide()
+                card.setParent(None)
+                card.deleteLater()
+            except RuntimeError:  # 已经被 Qt 销毁
+                pass
+        if dropped:
+            self._fill_token += 1
+            alive = [card for card in self._visible if card in self._pool]
+            self._visible = alive
+            self.grid.set_items_keep(alive)
+            if len(self._data) > len(self._pool):
+                self._data = self._data[: len(self._pool)]
+        return dropped
 
     def show_empty(self, title: str, desc: str, icon: str = "search", retry=None) -> None:
         self._fill_token += 1

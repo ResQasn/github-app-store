@@ -37,7 +37,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from .. import icons
+from .. import icons, memory
 from ..context import ctx
 
 
@@ -306,7 +306,7 @@ class Avatar(QLabel):
         if not url or url == self._url:
             return
         self._url = url
-        cached = _PIXMAP_CACHE.get(url)
+        cached = _PIXMAP_CACHE.get(f"{url}@{self._size}")
         if cached is not None:
             self.setPixmap(cached)
             return
@@ -324,16 +324,15 @@ class Avatar(QLabel):
         if not source.loadFromData(data):
             return
         pixmap = rounded_pixmap(source, self._size, self._radius)
-        _PIXMAP_CACHE[url] = pixmap
-        if len(_PIXMAP_CACHE) > 400:
-            _PIXMAP_CACHE.clear()
+        # 120 张 LRU：以前是 400 张满了整表清空，清空后整页头像会同时变回字母块重拉一遍
+        _PIXMAP_CACHE.put(f"{url}@{self._size}", pixmap)
         try:
             self.setPixmap(pixmap)
         except RuntimeError:  # 控件已经随页面销毁（切页/关窗时头像才下载完）
             return
 
 
-_PIXMAP_CACHE: dict[str, QPixmap] = {}
+_PIXMAP_CACHE = memory.PixmapLRU(120)
 
 
 def _fetch(url: str, settings) -> bytes:
@@ -579,11 +578,14 @@ class NetTextBrowser(QTextBrowser):
     后台线程去抓（多候选地址 + 磁盘缓存），抓到后注册进 document 资源并重排一次。
     """
 
-    _images: dict[str, QImage] = {}
-
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._pending: set[str] = set()
+        # 以前这里是**类属性** dict：所有详情页共享、只增不减，120 张会 clear() 一次。
+        # README 原图动辄 1200×2400（≈11 MB 解码后），攒满 120 张就是几百 MB —— 空闲时
+        # 还在陆续解码落进这个 dict，这就是「不动也在涨内存」的来源。现在改成实例级
+        # 24 张 LRU，并在入缓存前按显示宽度缩一次。
+        self._images = memory.PixmapLRU(12)
 
     def loadResource(self, rtype, url):  # noqa: N802 - Qt 接口
         try:
@@ -618,10 +620,20 @@ class NetTextBrowser(QTextBrowser):
             image = QImage.fromData(data or b"")
             if image.isNull():
                 return
-            if len(self._images) > 120:
-                self._images.clear()
-            self._images[url] = image
+            # 按正文实际显示宽度缩（Retina 取 2 倍），上限 1200。README 常见 1800~2400 宽的
+            # 长图，按原尺寸留一份就是十几 MB，十几张就把内存顶到 300 MB+。
+            try:
+                shown = self.viewport().width()
+            except Exception:  # noqa: BLE001
+                shown = 900
+            max_w = max(560, min(1200, (shown or 900) * 2))
+            if image.width() > max_w:
+                image = image.scaledToWidth(max_w, Qt.SmoothTransformation)
+            self._images.put(url, image)
             doc = self.document()
+            if doc.isEmpty():
+                # 文档已经被 release() 清空（用户离开了详情页）：只留缓存，不再往空文档塞图
+                return
             try:
                 doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl(url), image)
             except AttributeError:
@@ -633,3 +645,16 @@ class NetTextBrowser(QTextBrowser):
             self._pending.discard(url)
 
         ctx().bg.submit(work, ok, fail)
+
+    def release(self) -> None:
+        """离开详情页时调用：把正文文档里的图片资源和实例缓存都放掉。
+
+        文档本身留着的话，Qt 仍持有那份 QTextDocument 的图片；页面读一次 OBS 那种
+        README 就能压住十几 MB，来回翻五六个应用就是上百 MB。
+        """
+        self._pending.clear()
+        self._images.clear()
+        try:
+            self.document().clear()
+        except Exception:  # noqa: BLE001
+            pass
