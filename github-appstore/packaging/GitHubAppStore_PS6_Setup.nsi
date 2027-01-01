@@ -14,7 +14,7 @@
 !define STAGE "/home/user/tmp/ps6build/stage/GitHubAppStore"
 !define APP "GitHub App Store"
 !define APPID "GitHubAppStore"
-!define VER "1.2.31"
+!define VER "1.2.32"
 !define PUBLISHER "GitHub App Store"
 
 !include "MUI2.nsh"
@@ -45,8 +45,14 @@ VIAddVersionKey "LegalCopyright" "开源示例程序，安装包不含翻译模�
 ; 这正是「装了打不开」最常见的一种。这里直接拦下来，告诉用户去下 for Win7 那个包。
 Function .onInit
   ${IfNot} ${AtLeastWin10}
+    ${If} ${Silent}
+      ; 静默更新时绝不能弹窗：窗口没人点，安装就卡在那里，用户看到的就是「安装错误」。
+      ; 返回码 3 = 系统版本不符，更新器会提示去下对应的包。
+      SetErrorLevel 3
+      Quit
+    ${EndIf}
     MessageBox MB_ICONSTOP|MB_OK \
-      "这个版本要求 Windows 10 或 Windows 11（内置 Qt 6，Windows 7 / 8 跑不起来，装上也只会双击没反应）。$\r$\n$\r$\n请下载文件名带 for_Win7 的那个安装包：界面、功能完全一样，内置的是支持 Windows 7 的运行时。"
+      "这个版本要求 Windows 10 或 Windows 11（内置 Qt 6，Windows 7 / 8 跑不起来，装上也只会双击没反应）。$\r$\n$\r$\n请下载文件名带 for_Win7 的那个安装包：界面、功能完全一样，内置的是支持 Windows 7 的运行时。$\r$\n$\r$\n如果你用的确实是 Windows 10 / 11：右键这个安装包 → 属性 → 兼容性，把「以兼容模式运行」取消掉再双击。"
     Abort
   ${EndIf}
 FunctionEnd
@@ -78,10 +84,51 @@ FunctionEnd
 ; ---------------------------------------------------------------- 主程序
 Section "主程序（必需，约 210 MB）" SEC_APP
   SectionIn RO
+  ; ---------------------------------------------------------------- 脏安装自愈
+  ; 同一个 runtime 里同时出现 Python 3.8 与 3.12（python38.dll + python312.dll），
+  ; 说明上一次装了「另一个族」的包：pythonw.exe 与 site-packages 互相打脸，
+  ; 双击必然没反应。这种半残状态必须整目录清掉重铺，不然修不好。
+  ${If} ${FileExists} "$INSTDIR\runtime\python312.dll"
+  ${AndIf} ${FileExists} "$INSTDIR\runtime\python38.dll"
+    DetailPrint "检测到两套运行时混在一起（上次装错了包），正在修复…"
+    RMDir /r "$INSTDIR\runtime"
+    RMDir /r "$INSTDIR\app"
+  ${EndIf}
+
+  ; ---------------------------------------------------------------- 占用检查
+  ; 程序还在跑的时候文件被占用，覆盖写会失败 —— 用户看到的就是「安装错误」。
+  ; 先以追加模式试开 run.py 探一下占用，不改内容；点「重试」会再探一次。
+  ${If} ${FileExists} "$INSTDIR\app\run.py"
+    ClearErrors
+    FileOpen $9 "$INSTDIR\app\run.py" a
+    ${If} ${Errors}
+      ${If} ${Silent}
+        SetErrorLevel 4
+        Quit
+      ${EndIf}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION \
+        "GitHub App Store 好像还在运行（或者是窗口刚关掉、进程还没退干净）。$\r$\n$\r$\n请先在任务栏 / 托盘里把它完全退出，然后点「重试」。" \
+        IDRETRY ghas_try_open
+      Abort
+      ghas_try_open:
+      ClearErrors
+      FileOpen $9 "$INSTDIR\app\run.py" a
+      ${If} ${Errors}
+        Abort
+      ${EndIf}
+    ${EndIf}
+    FileClose $9
+  ${EndIf}
   ; 1.1 版留下的快捷方式（那时带 (Qt5) 后缀），升级时一并清掉
   Delete "$SMPROGRAMS\GitHub App Store (Qt5).lnk"
   Delete "$DESKTOP\GitHub App Store (Qt5).lnk"
   ${If} ${FileExists} "$INSTDIR\runtime\python38.dll"
+    ${If} ${Silent}
+      ; 静默更新走到这里 = 有人挑错了包。什么都不做，保住老版本能开；
+      ; 半删半装会把 python38 与 python312 混进同一个 runtime，双击毫无反应。
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
     MessageBox MB_OKCANCEL|MB_ICONINFORMATION \
       "这台电脑上已经装了另一版 GitHub App Store（Windows 7 / 老机器那一版）。$\r$\n$\r$\n同一时间只需要一个：这一版要求 Windows 10 / 11，继续装会替换掉那一版。$\r$\n$\r$\n要继续吗？" \
       /SD IDOK IDOK +2
@@ -97,11 +144,13 @@ Section "主程序（必需，约 210 MB）" SEC_APP
   ; 运行时只在缺失时铺。更新时 update.exe 拉起的更新窗口正跑在 runtime 里，
   ; 强行覆盖 pythonw.exe / Qt 的 dll 会失败，把安装搞成半残（1.2.3 覆盖安装
   ; 偶发「装完打不开」就是这里丢的文件）。
-  ${IfNot} ${FileExists} "$INSTDIR\runtime\python312.dll"
-    DetailPrint "正在铺 Python 运行时（只需一次）…"
-    File /r "${STAGE}\runtime\*.*"
-  ${Else}
+  ${If} ${FileExists} "$INSTDIR\runtime\python312.dll"
+    ${AndIfNot} ${FileExists} "$INSTDIR\runtime\python38.dll"
     DetailPrint "检测到已有运行时，保留不动（这样更新不会打断正在运行的更新窗口）"
+  ${Else}
+    RMDir /r "$INSTDIR\runtime"
+    DetailPrint "正在铺 Python 运行时…"
+    File /r "${STAGE}\runtime\*.*"
   ${EndIf}
 
   ; 程序本体与更新器每次覆盖。这两个目录里没有正在执行的 exe，
@@ -128,7 +177,11 @@ Section "主程序（必需，约 210 MB）" SEC_APP
   Pop $1
   DetailPrint "自检退出码 $0"
   ${If} $0 != 0
+    ${If} ${Silent}
+      DetailPrint "自检未通过（退出码 $0），详见 $INSTDIR\app\selfcheck.log"
+    ${Else}
     MessageBox MB_ICONEXCLAMATION "运行时自检没通过，程序可能启动不了。$\r$\n$\r$\n$1$\r$\n$\r$\n请把这段信息发给开发者；也可以继续安装，在安装目录运行 runtime\python.exe app\win_selfcheck.py 复现（日志在 app\selfcheck.log）。"
+    ${EndIf}
   ${EndIf}
 
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2

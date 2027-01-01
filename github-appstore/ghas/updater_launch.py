@@ -64,6 +64,7 @@ def write_job(info, assets: list[dict] | None = None, dark: bool = True,
         # 六条加速线路 + 直连兜底：更新器会并发测速，自己挑最快的那条
         "mirrors": [list(pair) for pair in DOWNLOAD_MIRRORS],
         "parent_pid": parent_pid if parent_pid is not None else os.getpid(),
+        "flavor": current_flavor(),
         "dark": bool(dark),
         "accent": accent,
         "created": time.time(),
@@ -71,6 +72,20 @@ def write_job(info, assets: list[dict] | None = None, dark: bool = True,
     JOB_DIR.mkdir(parents=True, exist_ok=True)
     JOB_FILE.write_text(json.dumps(job, ensure_ascii=False, indent=2), encoding="utf-8")
     return JOB_FILE
+
+
+def current_flavor() -> str:
+    """当前装的是哪一族：ps6（Python 3.12 + PySide6）/ qt5（Python 3.8 + PyQt5）。
+
+    更新器靠它挑包 —— 按已装的运行时挑，而不是按系统版本（兼容模式会把
+    Win10 报成 6.1，导致误拿 for_Win7 包，装完两套运行时混在一起就打不开）。
+    """
+    runtime = install_dir() / "runtime"
+    if (runtime / "python312.dll").is_file():
+        return "ps6"
+    if (runtime / "python38.dll").is_file():
+        return "qt5"
+    return ""
 
 
 def _assets_of(info) -> list[dict]:
@@ -113,4 +128,4 @@ def launch(info, dark: bool = True, accent: str = "#2F81F7",
         return False, f"{exc}"
 
 
-__all__ = ["available", "install_dir", "launch", "updater_script", "write_job"]
+__all__ = ["available", "current_flavor", "install_dir", "launch", "updater_script", "write_job"]

@@ -14,7 +14,7 @@
 !define STAGE "/home/user/tmp/winbuild/stage/GitHubAppStore"
 !define APP "GitHub App Store"
 !define APPID "GitHubAppStore"
-!define VER "1.2.31"
+!define VER "1.2.32"
 !define PUBLISHER "GitHub App Store"
 
 !include "MUI2.nsh"
@@ -66,7 +66,48 @@ VIAddVersionKey "LegalCopyright" "开源示例程序，安装包不含翻译模�
 ; ---------------------------------------------------------------- 主程序
 Section "主程序（必需，约 180 MB）" SEC_APP
   SectionIn RO
+  ; ---------------------------------------------------------------- 脏安装自愈
+  ; 同一个 runtime 里同时出现 Python 3.8 与 3.12（python38.dll + python312.dll），
+  ; 说明上一次装了「另一个族」的包：pythonw.exe 与 site-packages 互相打脸，
+  ; 双击必然没反应。这种半残状态必须整目录清掉重铺，不然修不好。
   ${If} ${FileExists} "$INSTDIR\runtime\python312.dll"
+  ${AndIf} ${FileExists} "$INSTDIR\runtime\python38.dll"
+    DetailPrint "检测到两套运行时混在一起（上次装错了包），正在修复…"
+    RMDir /r "$INSTDIR\runtime"
+    RMDir /r "$INSTDIR\app"
+  ${EndIf}
+
+  ; ---------------------------------------------------------------- 占用检查
+  ; 程序还在跑的时候文件被占用，覆盖写会失败 —— 用户看到的就是「安装错误」。
+  ; 先以追加模式试开 run.py 探一下占用，不改内容；点「重试」会再探一次。
+  ${If} ${FileExists} "$INSTDIR\app\run.py"
+    ClearErrors
+    FileOpen $9 "$INSTDIR\app\run.py" a
+    ${If} ${Errors}
+      ${If} ${Silent}
+        SetErrorLevel 4
+        Quit
+      ${EndIf}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION \
+        "GitHub App Store 好像还在运行（或者是窗口刚关掉、进程还没退干净）。$\r$\n$\r$\n请先在任务栏 / 托盘里把它完全退出，然后点「重试」。" \
+        IDRETRY ghas_try_open
+      Abort
+      ghas_try_open:
+      ClearErrors
+      FileOpen $9 "$INSTDIR\app\run.py" a
+      ${If} ${Errors}
+        Abort
+      ${EndIf}
+    ${EndIf}
+    FileClose $9
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\runtime\python312.dll"
+    ${If} ${Silent}
+      ; 静默更新（update.exe 触发）走到这里 = 挑错了包：直接退出，保住老版本能开。
+      ; 半删半装会把 python312 与 python38 混进同一个 runtime，双击毫无反应。
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
     MessageBox MB_OKCANCEL|MB_ICONINFORMATION \
       "这台电脑上已经装了另一版 GitHub App Store（Windows 10 / 11 那一版）。$\r$\n$\r$\n同一时间只需要一个：这一版是给 Windows 7 / 老机器用的，继续装会替换掉那一版。$\r$\n$\r$\n要继续吗？" \
       /SD IDOK IDOK +2
@@ -81,8 +122,10 @@ Section "主程序（必需，约 180 MB）" SEC_APP
   ; 只有极老的 Win7（没打过 KB2999226）缺系统级 ucrtbase.dll 时才需要用户自己补。
   ; 这里只提示一次，不下载、不执行任何安装程序。
   ${IfNot} ${FileExists} "$WINDIR\System32\ucrtbase.dll"
+    ${IfNot} ${Silent}
     MessageBox MB_ICONINFORMATION|MB_OK \
       "这台系统缺少 Universal CRT（Windows 7 常见，KB2999226）。$\r$\n$\r$\n程序自带运行库已随安装包一并铺好，通常仍能正常启动；若点图标没反应，装一次微软 KB2999226 后重启即可。"
+  ${EndIf}
   ${EndIf}
 
   SetOutPath "$INSTDIR"
@@ -90,11 +133,13 @@ Section "主程序（必需，约 180 MB）" SEC_APP
 
   ; 运行时只在缺失时铺：更新时更新窗口（update.exe 拉起的 pythonw）正跑在 runtime 里，
   ; 覆盖 python38.dll / Qt5 的 dll 会失败，把安装搞成半残。
-  ${IfNot} ${FileExists} "$INSTDIR\runtime\python38.dll"
-    DetailPrint "正在铺 Python 3.8 运行时（只需一次）…"
-    File /r "${STAGE}\runtime\*.*"
-  ${Else}
+  ${If} ${FileExists} "$INSTDIR\runtime\python38.dll"
+    ${AndIfNot} ${FileExists} "$INSTDIR\runtime\python312.dll"
     DetailPrint "检测到已有运行时，保留不动（这样更新不会打断正在运行的更新窗口）"
+  ${Else}
+    RMDir /r "$INSTDIR\runtime"
+    DetailPrint "正在铺 Python 3.8 运行时…"
+    File /r "${STAGE}\runtime\*.*"
   ${EndIf}
 
   RMDir /r "$INSTDIR\app"
@@ -123,8 +168,12 @@ Section "主程序（必需，约 180 MB）" SEC_APP
   Pop $1
   DetailPrint "自检退出码 $0"
   ${If} $0 != 0
+    ${If} ${Silent}
+      DetailPrint "自检未通过（退出码 $0），详见 $INSTDIR\app\selfcheck.log"
+    ${Else}
     MessageBox MB_ICONEXCLAMATION "运行时自检没通过，程序可能启动不了。$\r$\n$\r$\n$1$\r$\n$\r$\n请把这段信息发给开发者；也可以继续安装，在安装目录运行 runtime\python.exe app\win_selfcheck.py 复现（日志在 app\selfcheck.log）。"
   ${EndIf}
+    ${EndIf}
 
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "DisplayName" "${APP}"

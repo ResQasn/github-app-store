@@ -79,23 +79,39 @@ def system_label() -> str:
         return "Windows"
 
 
-def pick_asset(assets: list[dict]) -> dict | None:
-    """按当前系统挑安装包：Win7 走 for_Win7 那颗，其它走常规包，都取体积最大的 exe。"""
+def current_flavor(install_dir: str) -> str:
+    """当前装的是哪一族运行时。
+
+    ps6 = Python 3.12 + PySide6（Win10/11 那颗包）
+    qt5 = Python 3.8  + PyQt5  （for_Win7 那颗包）
+
+    为什么按「已装的运行时」而不是按系统版本挑包：系统版本会被「兼容模式」骗
+    （Win10 上给 exe 设过 Win7 兼容，GetVersionEx 就返回 6.1），也会把 Win8.1
+    判成 Win7。挑错族会在安装时把两套运行时混在一个目录里，装完直接打不开。
+    """
+    runtime = os.path.join(install_dir, "runtime")
+    if os.path.isfile(os.path.join(runtime, "python312.dll")):
+        return "ps6"
+    if os.path.isfile(os.path.join(runtime, "python38.dll")):
+        return "qt5"
+    return ""
+
+
+def flavor_of(asset: dict) -> str:
+    name = (asset.get("name") or "").lower()
+    return "qt5" if "win7" in name else "ps6"
+
+
+def pick_asset(assets: list[dict], flavor: str = "") -> dict | None:
+    """挑与当前安装同一族的安装包；没有任何已知族信息时才退回按系统版本判断。"""
     if not assets:
         return None
-    win7 = is_win7()
-
-    def score(asset: dict) -> tuple:
-        name = (asset.get("name") or "").lower()
-        win7_mark = 0
-        if "win7" in name:
-            win7_mark = 2 if win7 else -1
-        elif win7:
-            win7_mark = -2
-        installer = 1 if name.endswith((".exe", ".msi")) else 0
-        return (installer, win7_mark, int(asset.get("size") or 0))
-
-    return sorted(assets, key=score)[-1]
+    target = flavor or ("qt5" if is_win7() else "ps6")
+    same = [a for a in assets if flavor_of(a) == target]
+    if not same:
+        return None
+    same.sort(key=lambda a: int(a.get("size") or 0))
+    return same[-1]
 
 
 def candidates_for(url: str, mirrors: list[list[str]]) -> list[tuple[str, str]]:
@@ -267,7 +283,9 @@ def build_ui(job: dict):
 
             # 4) 大小校验：短包直接判失败，别去执行半截的安装程序
             size = os.path.getsize(final)
-            if total and size < total * 0.98:
+            if total and size != total:
+                # 精确比对：加速线路偶尔会返回一张 HTML 错误页或截断的数据，
+                # 差一个字节都不执行 —— 半截的安装包跑起来就是「安装错误」。
                 self.failed.emit(f"下载不完整（{human_size(size)} / {human_size(total)}），请重试。")
                 return
 
@@ -440,14 +458,19 @@ def build_ui(job: dict):
             foot.addWidget(self.close_btn)
             root.addLayout(foot)
 
-            self._asset = pick_asset(job.get("assets") or [])
+            self._flavor = job.get("flavor") or current_flavor(install_dir)
+            self._asset = pick_asset(job.get("assets") or [], self._flavor)
             self._worker = None
             self._installing = False
 
         # ---------------------------------------------------------------- 流程
         def start(self) -> None:
             if not self._asset:
-                self.status.setText("没找到适配当前系统的安装包。")
+                mine = {"ps6": "Windows 10 / 11 版", "qt5": "Windows 7 版"}.get(self._flavor, "未知版本")
+                self.status.setText(
+                    f"没找到与当前安装匹配的安装包（当前是{mine}）。\n"
+                    "到 GitHub 的 Releases 页面下载同名的那颗包再装一次即可。"
+                )
                 self.close_btn.setText("关闭")
                 return
             self._worker = Worker(job, self._asset, job.get("mirrors") or [])
@@ -488,7 +511,20 @@ def build_ui(job: dict):
                     args = [setup_path, "/S"]
                     code = subprocess.call(args, close_fds=True)
                     log(f"安装退出码 {code}")
-                    self._relaunch()
+                    if code == 0:
+                        self._relaunch()
+                        return
+                    # 安装程序自己拒绝了这次更新：别把程序启动起来（可能已经半残），
+                    # 也别假装成功，给一句能照着做的提示。
+                    reason = {
+                        2: "下载到的安装包与当前安装的版本不是同一套（一个 Win10/11 版、"
+                           "一个 Win7 版），安装程序拒绝覆盖，你的程序没有被动过。\n"
+                           "请到 GitHub 的 Releases 页面下载与你现在这套相同的那颗包。",
+                        3: "这个安装包要求 Windows 10 / 11，当前系统不满足。\n"
+                           "请下载文件名带 for_Win7 的那颗包。",
+                    }.get(code, f"安装程序返回了错误码 {code}，程序没有被改坏，"
+                                "可以直接重新打开；要是打不开，重跑一次安装包即可。")
+                    self._install_error(reason)
                 except Exception as exc:  # noqa: BLE001
                     log(traceback.format_exc())
                     self.failed_prompt(str(exc))
@@ -500,9 +536,18 @@ def build_ui(job: dict):
 
             QMetaObject.invokeMethod(self, "_show_install_error", Qt.ConnectionType.QueuedConnection)
 
+        def _install_error(self, reason: str) -> None:
+            from PySide6.QtCore import QMetaObject
+
+            self._pending_error = reason
+            QMetaObject.invokeMethod(self, "_show_install_error", Qt.ConnectionType.QueuedConnection)
+
         def _show_install_error(self) -> None:
             self.bar.setRange(0, 100)
-            self._on_failed("安装没有完成，请手动运行下载到的安装包。")
+            self.bar.setValue(0)
+            self.close_btn.setEnabled(True)
+            self.close_btn.setText("关闭")
+            self._on_failed(getattr(self, "_pending_error", "安装没有完成。"))
 
         def _relaunch(self) -> None:
             exe = job.get("pythonw") or os.path.join(install_dir, "runtime", "pythonw.exe")

@@ -53,10 +53,20 @@ def _is_win7() -> bool:
         return False
 
 
-def _pick_asset(assets) -> object | None:
-    """当前系统能装的那个附件：先按文件名筛，再按体积取最大（通常是完整安装包）。"""
+def _pick_asset(assets, flavor: str = "") -> object | None:
+    """挑附件：优先跟「已装的运行时」同一族，拿不到族信息才退回按系统版本判断。
+
+    为什么不能只看系统版本：Win10 上给程序设过兼容模式，GetVersionEx 会报 6.1；
+    Win8.1 也报 6.x —— 都会误拿 for_Win7 包，装完两套运行时混在一起就打不开。
+    """
     if not assets:
         return None
+    if flavor == "qt5":
+        picked = [a for a in assets if "win7" in (a.name or "").lower()]
+        return max(picked, key=lambda a: int(a.size or 0)) if picked else None
+    if flavor == "ps6":
+        picked = [a for a in assets if "win7" not in (a.name or "").lower()]
+        return max(picked, key=lambda a: int(a.size or 0)) if picked else None
     win7 = _is_win7()
     name_low = lambda a: (a.name or "").lower()  # noqa: E731
 
@@ -108,7 +118,14 @@ def check(api: GitHubAPI, full_name: str = UPSTREAM) -> UpdateInfo | None:
         return None
     if not is_newer(release.tag):
         return None
-    asset = _pick_asset(release.assets)
+    flavor = ""
+    try:
+        from .updater_launch import current_flavor
+
+        flavor = current_flavor()
+    except Exception:  # noqa: BLE001 - 拿不到就退回按系统判断
+        flavor = ""
+    asset = _pick_asset(release.assets, flavor)
     info = UpdateInfo(
         latest=release.tag,
         current=APP_VERSION,
