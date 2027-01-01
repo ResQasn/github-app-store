@@ -56,8 +56,9 @@ class Settings:
     download_dir: str = field(default_factory=default_download_dir)
     concurrency: int = 3
     window_anim: bool = True
-    readme_images: bool = False
+    readme_images: bool = True
     confirm_download: bool = True
+    auto_check_update: bool = True          # 启动后台静默检查新版本
     page_size: int = 24
     installed_repos: list[str] = field(default_factory=list)
     favorites: list[str] = field(default_factory=list)      # 「我的收藏」里的 owner/repo

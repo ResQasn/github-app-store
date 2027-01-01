@@ -15,7 +15,7 @@
 !define VCRT "/home/user/tmp/winbuild/cache/vc_redist.x64.exe"
 !define APP "GitHub App Store"
 !define APPID "GitHubAppStore"
-!define VER "1.2.1"
+!define VER "1.2.2"
 !define PUBLISHER "GitHub App Store"
 
 !include "MUI2.nsh"

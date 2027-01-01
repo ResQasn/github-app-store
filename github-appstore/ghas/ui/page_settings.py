@@ -251,6 +251,11 @@ class SettingsPage(ScrollPage):
         self.images_switch = ToggleSwitch(self.settings.readme_images)
         self.images_switch.toggled.connect(self._save_images)
         body.addWidget(SettingRow("加载 README 图片", "关闭后说明页只显示文字，更省流量。", self.images_switch))
+        self._divider(body)
+
+        self.update_switch = ToggleSwitch(getattr(self.settings, "auto_check_update", True))
+        self.update_switch.toggled.connect(self._save_autocheck)
+        body.addWidget(SettingRow("启动时检查更新", "后台静默查一次新版本，有更新才提示（走加速线路下载）。", self.update_switch))
 
     def _build_translate(self) -> None:
         frame, body = self._group(
@@ -454,6 +459,12 @@ class SettingsPage(ScrollPage):
         open_cfg.setCursor(Qt.CursorShape.PointingHandCursor)
         open_cfg.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(home_dir()))))
         buttons.addWidget(open_cfg)
+
+        check_update = QPushButton("检查更新")
+        check_update.setObjectName("ghostBtn")
+        check_update.setCursor(Qt.CursorShape.PointingHandCursor)
+        check_update.clicked.connect(self._check_update_now)
+        buttons.addWidget(check_update)
 
         clear = QPushButton("清理图片缓存")
         clear.setObjectName("ghostBtn")
@@ -776,6 +787,17 @@ class SettingsPage(ScrollPage):
     def _save_images(self, checked: bool) -> None:
         self.settings.readme_images = checked
         ctx().apply_settings(self.settings)
+
+    def _save_autocheck(self, checked: bool) -> None:
+        self.settings.auto_check_update = checked
+        ctx().apply_settings(self.settings)
+
+    def _check_update_now(self) -> None:
+        """手动检查更新：后台查，有更新就弹窗，没有就一句提示。"""
+        from .update_dialog import check_and_ask
+
+        self._toast("正在检查更新…", "info")
+        check_and_ask(self, ctx().api, silent=False)
 
     def _pick_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "选择下载目录", self.settings.download_dir)

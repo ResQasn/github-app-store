@@ -51,10 +51,13 @@ class Catalog:
     def __init__(self, path: Path | None = None):
         self.path = path or DATA_FILE
         self.entries: list[Repo] = []
+        self.base: list[Repo] = []
         self.cats: dict[str, list[str]] = {}
         self.generated_at = ""
         self.version = 0
         self._by_name: dict[str, Repo] = {}
+        self._hay: dict[str, str] = {}
+        self._query_cache: dict[tuple, list[Repo]] = {}
         self.load()
 
     # ------------------------------------------------------------------ 载入
@@ -86,11 +89,54 @@ class Catalog:
             )
             entries.append(repo)
             cats[full.lower()] = list(item.get("cats") or [])
-        self.entries = entries
+        self.base = entries
         self.cats = cats
-        self._by_name = {r.full_name.lower(): r for r in entries}
         self.generated_at = payload.get("generated_at") or ""
         self.version = int(payload.get("version") or 1)
+        self.refresh_local()
+
+    def refresh_local(self) -> None:
+        """把用户自己上架的 app 合进目录：上架完立刻能在搜索 / 分类里看到。
+
+        清单放在 ~/published.json（发布页写的那个文件），这里直接读，避免模块互相 import。
+        """
+        local: list[Repo] = []
+        try:
+            payload = json.loads((home_dir() / "published.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            payload = {}
+        for item in payload.get("apps") or []:
+            if not isinstance(item, dict):
+                continue
+            full = (item.get("full_name") or "").strip()
+            if not full:
+                continue
+            owner, _, name = full.partition("/")
+            local.append(
+                Repo(
+                    full_name=full,
+                    name=item.get("name") or (name or full),
+                    owner=item.get("owner") or owner,
+                    avatar=item.get("avatar") or "",
+                    description=item.get("desc") or "",
+                    stars=int(item.get("stars") or 0),
+                    html_url=f"https://github.com/{full}",
+                )
+            )
+            self.cats[full.lower()] = [item.get("category") or "dev"]
+
+        merged: list[Repo] = []
+        seen: set[str] = set()
+        for repo in list(local) + list(self.base):
+            key = repo.full_name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(repo)
+        self.entries = merged
+        self._by_name = {r.full_name.lower(): r for r in merged}
+        self._hay.clear()
+        self._query_cache.clear()
 
     @property
     def count(self) -> int:
@@ -129,19 +175,31 @@ class Catalog:
         if category and category != "all":
             items = [r for r in items if category in self.categories_of(r)]
         needle = (text or "").strip().lower()
+        cache_key = (category or "all", sort, needle, limit)
+        cached = self._query_cache.get(cache_key)
+        if cached is not None:
+            return list(cached)
         if needle:
-            items = [
-                r
-                for r in items
-                if needle in r.full_name.lower()
-                or needle in (r.description or "").lower()
-                or any(needle in t for t in r.topics)
-            ]
+            # 一次性拼好的 haystack：比每次三个 `in` 快得多，敲字时能明显感到顺
+            items = [r for r in items if needle in self._haystack(r)]
         if sort == "updated":
             items = sorted(items, key=lambda r: (r.pushed_at or "", r.stars), reverse=True)
         else:
             items = sorted(items, key=lambda r: r.stars, reverse=True)
-        return items[:limit] if limit else items
+        result = items[:limit] if limit else items
+        if len(self._query_cache) > 24:
+            self._query_cache.clear()
+        self._query_cache[cache_key] = result
+        return list(result)
+
+    def _haystack(self, repo: Repo) -> str:
+        blob = self._hay.get(repo.full_name)
+        if blob is None:
+            blob = " ".join(
+                [repo.full_name, repo.name or "", repo.description or "", " ".join(repo.topics)]
+            ).lower()
+            self._hay[repo.full_name] = blob
+        return blob
 
     def category_counts(self) -> dict[str, int]:
         counts: dict[str, int] = {}

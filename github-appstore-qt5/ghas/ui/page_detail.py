@@ -11,7 +11,6 @@ from PyQt5.QtWidgets import (
     QLabel,
     QProgressBar,
     QPushButton,
-    QTextBrowser,
     QWidget,
 )
 
@@ -34,7 +33,7 @@ from ..constants import (
     fmt_size,
 )
 from ..context import ctx
-from .base import Avatar, Pill, hbox, label, vbox
+from .base import Avatar, NetTextBrowser, Pill, hbox, label, vbox
 from ..theme import make_palette, readme_html_style
 from .cards import ElidedLabel
 from .dialog import ConfirmDialog
@@ -427,7 +426,7 @@ class DetailPage(QWidget):
 
 
         # --- 概览
-        self.readme = QTextBrowser()
+        self.readme = NetTextBrowser()
         self.readme.setObjectName("readmeView")
         self.readme.setOpenExternalLinks(True)
         self.readme.setFrameShape(QFrame.NoFrame)

@@ -26,3 +26,7 @@ Thumbs.db
 
 # 临时
 .tmp-tool-results/
+
+# CI 工作流只在本地保留（仓库未配置 secrets，提交会在 Actions 跑红叉）
+github-appstore/.github/
+github-appstore-qt5/.github/

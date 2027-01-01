@@ -335,12 +335,12 @@ class GitHubAPI:
 
     def mirrored(self, url: str) -> str:
         """二进制资源（头像 / raw）的中转地址。"""
-        mirror = (self.settings.api_proxy_base or "").rstrip("/")
+        mirror = _mirror_prefix(self.settings)
         if not mirror or not url.startswith("https://"):
             return url
         if any(h in url for h in ("avatars.githubusercontent.com", "raw.githubusercontent.com",
                                   "user-images.githubusercontent.com", "objects.githubusercontent.com")):
-            return f"{mirror}/{url}"
+            return f"{mirror}{url}"
         return url
 
     # ------------------------------------------------------------------ 底层
@@ -437,6 +437,16 @@ class GitHubAPI:
     def repo(self, full_name: str) -> Repo:
         return Repo.from_json(self._request(f"/repos/{full_name}", ttl=300))
 
+    def latest_release(self, full_name: str) -> Release | None:
+        """最新正式发行版（不含草稿与预发布）。"""
+        try:
+            data = self._request(f"/repos/{full_name}/releases/latest", ttl=180)
+        except ApiError as exc:
+            if exc.code == 404:
+                return None
+            raise
+        return Release.from_json(data)
+
     def releases(self, full_name: str, per_page: int = 8) -> list[Release]:
         data = self._request(f"/repos/{full_name}/releases", {"per_page": str(per_page)}, ttl=600)
         if not isinstance(data, list):
@@ -485,7 +495,56 @@ class GitHubAPI:
 _AVATAR_CACHE: dict[str, bytes] = {}
 
 
-def fetch_bytes(url: str, timeout: float = 15.0, settings: cfg.Settings | None = None) -> bytes:
+_IMAGE_FALLBACK_HOSTS = (
+    "avatars.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "user-images.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "camo.githubusercontent.com",
+    "private-user-images.githubusercontent.com",
+)
+
+
+def _mirror_prefix(settings: cfg.Settings | None) -> str:
+    """把「API 中转前缀」洗成纯加速前缀。
+
+    api_proxy_base 可能是 `https://gh-proxy.com/https://api.github.com`，
+    而图片要的是 `https://gh-proxy.com/<原始地址>`，所以只保留主机那一段。
+    整站镜像（如 api.kkgithub.com）没法当文件加速用，直接返回空。
+    """
+    base = ((settings.api_proxy_base if settings else "") or "").rstrip("/")
+    match = re.match(r"(https?://[^/]+)/https?://", base)
+    return f"{match.group(1)}/" if match else ""
+
+
+def image_sources(url: str, settings: cfg.Settings | None = None) -> list[str]:
+    """给一张图排一串候选地址：直连 → 中转 → 头像专用入口。
+
+    国内的 avatars / camo 基本连不上，所以中转排在后面兜底；
+    avatars 还有一条更稳的路：github.com/u/<id>.png，让中转去跟 302。
+    """
+    if not url:
+        return []
+    out = [url]
+    mirror = _mirror_prefix(settings)
+    if mirror and any(host in url for host in _IMAGE_FALLBACK_HOSTS):
+        out.append(f"{mirror}{url}")
+    match = re.search(r"avatars\.githubusercontent\.com/u/(\d+)", url)
+    if match:
+        out.append(f"https://github.com/u/{match.group(1)}.png?size=96")
+        if mirror:
+            out.append(f"{mirror}https://github.com/u/{match.group(1)}.png")
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for item in out:
+        if item not in seen:
+            seen.add(item)
+            uniq.append(item)
+    return uniq
+
+
+def fetch_bytes(url: str, timeout: float = 12.0, settings: cfg.Settings | None = None) -> bytes:
+    """抓一张图（头像 / README 配图）：多候选地址 + 内存 & 磁盘缓存。"""
     if not url:
         return b""
     if url in _AVATAR_CACHE:
@@ -501,23 +560,36 @@ def fetch_bytes(url: str, timeout: float = 15.0, settings: cfg.Settings | None =
     proxies = {}
     if settings and settings.proxy:
         proxies = {"http": settings.proxy, "https": settings.proxy}
-    try:
-        resp = requests.get(url, timeout=timeout, proxies=proxies, headers={"User-Agent": USER_AGENT})
-    except requests.RequestException:
-        mirror = ((settings.api_proxy_base if settings else "") or "").rstrip("/")
-        if not mirror or not url.startswith("https://"):
-            raise
-        resp = requests.get(
-            f"{mirror}/{url}", timeout=timeout, proxies=proxies, headers={"User-Agent": USER_AGENT}
-        )
-    resp.raise_for_status()
-    data = resp.content
-    try:
-        cached.write_bytes(data)
-    except OSError:
-        pass
-    _AVATAR_CACHE[url] = data
-    return data
+
+    last_exc: Exception | None = None
+    for candidate in image_sources(url, settings):
+        try:
+            resp = requests.get(
+                candidate,
+                timeout=(4.0, timeout),
+                proxies=proxies,
+                headers={"User-Agent": USER_AGENT, "Accept": "image/*,*/*"},
+                allow_redirects=True,
+            )
+            if resp.status_code >= 400 or not resp.content:
+                last_exc = ApiError(f"HTTP {resp.status_code}")
+                continue
+        except requests.RequestException as exc:
+            last_exc = exc
+            continue
+        data = resp.content
+        try:
+            cached.write_bytes(data)
+        except OSError:
+            pass
+        _AVATAR_CACHE[url] = data
+        return data
+
+    if isinstance(last_exc, requests.RequestException):
+        raise last_exc
+    if last_exc is not None:
+        raise last_exc
+    return b""
 
 
 def clear_image_cache() -> int:

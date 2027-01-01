@@ -14,6 +14,8 @@ GitHub 是全世界最大的开源软件仓库，但它不是应用商店：找�
 - **免 Token 的国内线路**：直连 / gh-proxy 中转 / 自定义前缀，六条线路自动挑活的，下载断点续传
 - **README 一键译成中文**：内置离线翻译模型本地推理，不联网、不调用第三方 API
 - **每 15 小时上新 2 个应用**：目录会自动轮换补新面孔
+- **一键检查更新**：后台静默比对 GitHub Release，有新版本就用加速线路下载并覆盖安装
+- **手动上新**：只要填一个 `owner/repo`，回车就上架进自己的商店
 
 ## 界面
 
@@ -21,14 +23,14 @@ GitHub 是全世界最大的开源软件仓库，但它不是应用商店：找�
 |---|---|
 | ![深色](github-appstore/assets/store-dark.png) | ![详情](github-appstore/assets/detail-dark.png) |
 
-发现页顶部是一条会自动往前滑的图片广告位（4 张，5.2 秒一张，鼠标移上去暂停）；下面是"刚刚上新"和"编辑精选"。
+发现页顶部是一条会自动往前滑的图片广告位（**10 条，4.6 秒一条，每天换一批**，鼠标移上去暂停）；下面是"刚刚上新"和"编辑精选"。
 
 ## 下载
 
 | 版本 | 适用系统 | 安装包 |
 |---|---|---|
-| 主版 | Windows 10 / 11 | `GitHubAppStore_v1.2.1_Setup.exe`（52.7 MB） |
-| Win7 版 | Windows 7 / 8 / 8.1 / 10 / 11 | `GitHubAppStore_v1.2.1_Setup_for_Win7.exe`（62.1 MB） |
+| 主版 | Windows 10 / 11 | `GitHubAppStore_v1.2.2_Setup.exe`（60.2 MB） |
+| Win7 版 | Windows 7 / 8 / 8.1 / 10 / 11 | `GitHubAppStore_v1.2.2_Setup_for_Win7.exe`（62.8 MB） |
 
 两个安装包都在 [Releases](../../releases) 里。界面和功能完全一致，区别只在运行时：主版用 Python 3.12 + PySide6（Qt 6），Win7 版用 Python 3.8 + PyQt5（Qt 5.15）。
 
@@ -44,13 +46,14 @@ GitHub 是全世界最大的开源软件仓库，但它不是应用商店：找�
 github-appstore/            PySide6 主版（Python 3.12）
   run.py                    入口
   ghas/
-    api.py                  GitHub API 客户端 + 六条线路 + 速率限制兜底
+    api.py                  GitHub API 客户端 + 六条线路 + 速率限制兜底 + 图片/字节多源抓取
+    update.py               检查更新（版本比较 + 加速源排序 + 按系统挑资产）
     catalog.py              1007 个应用的离线目录
     nmt.py                  离线翻译引擎（CTranslate2 + SentencePiece）
     store.py                下载 / 安装 / 断点续传
     arrivals.py             "每 15 小时上新 2 个"的轮换
     ui/                     发现、搜索、详情、我的应用、发布、设置
-  tools/                    smoke.py / test_v2.py / test_v11.py / build_catalog.py / build_win_ps6.py
+  tools/                    smoke.py / test_v2.py / test_v11.py / build_catalog.py / build_win_ps6.py / release.py
   packaging/                NSIS 安装脚本
 
 github-appstore-qt5/        PyQt5 兼容版（Python 3.8，覆盖 Win7）

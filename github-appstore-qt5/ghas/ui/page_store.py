@@ -617,6 +617,9 @@ class SearchPage(ScrollPage):
         query = (query or "").strip()
         if not query:
             return
+        if query == getattr(self, "_local_query", "") and sort == getattr(self, "_local_sort", ""):
+            return  # 同一个词反复触发（光标移动、输入法组字）不必重算
+        self._local_query, self._local_sort = query, sort
         self._shown_query = query
         try:
             local = ctx().catalog.query(sort=sort, text=query, limit=LOCAL_LIMIT)

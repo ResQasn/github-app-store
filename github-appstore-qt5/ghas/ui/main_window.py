@@ -179,7 +179,7 @@ class TitleBar(QFrame):
         self.search.returnPressed.connect(self._submit)
         self._type_timer = QTimer(self)
         self._type_timer.setSingleShot(True)
-        self._type_timer.setInterval(220)
+        self._type_timer.setInterval(150)
         self._type_timer.timeout.connect(lambda: self.search_typed.emit(self.search.text().strip()))
         self.search.textChanged.connect(lambda _: self._type_timer.start())
         row.addWidget(self.search)
@@ -272,6 +272,19 @@ class MainWindow(FramelessWindow):
         QTimer.singleShot(3000, self._prewarm_settings)
         # 装完先问一句要不要下翻译模型（安装包里不带模型，601 MB 太大）
         QTimer.singleShot(2600, self._maybe_prompt_model)
+        # 首屏稳定后再静默查一次新版本（放最后，别跟首屏请求抢带宽）
+        QTimer.singleShot(6800, self._check_update_quietly)
+
+    def _check_update_quietly(self) -> None:
+        """启动后的静默检查更新：没更新不打扰，出错也不提示。"""
+        if not getattr(ctx().settings, "auto_check_update", True):
+            return
+        from .update_dialog import check_and_ask
+
+        try:
+            check_and_ask(self, ctx().api, silent=True)
+        except Exception:  # noqa: BLE001 - 检查更新永远不该影响启动
+            pass
 
     # ------------------------------------------------------------------ 构建
     def _build(self) -> None:

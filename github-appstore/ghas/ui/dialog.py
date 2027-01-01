@@ -29,6 +29,8 @@ class ConfirmDialog(QDialog):
         outer.setContentsMargins(0, 0, 0, 0)
         card = QFrame()
         card.setObjectName("dialogCard")
+        # 透明窗口里靠 QSS 画卡片底：必须显式打开 styled background，否则整窗透明
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer.addWidget(card)
 
         body = vbox(card, (24, 22, 24, 18), 0)

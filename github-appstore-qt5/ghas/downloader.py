@@ -19,9 +19,14 @@ from PyQt5.QtCore import QObject, QRunnable, QThreadPool, pyqtSignal
 
 from .api import Asset, Release, Repo
 from .config import InstalledApp, InstallStore, Settings
-from .constants import USER_AGENT
+from .constants import APP_NAME, UPSTREAM, USER_AGENT, current_platform
+from .update import accelerated_sources
 
 _CHUNK = 128 * 1024
+
+
+class _Cancelled(Exception):
+    """用户暂停/取消：不算失败，也不换线路。"""
 
 
 @dataclass
@@ -41,6 +46,8 @@ class DownloadJob:
     avatar: str = ""
     description: str = ""
     digest: str = ""          # "sha256:<hex>"，GitHub 附件自带的校验值
+    sources: list[tuple[str, str]] = field(default_factory=list)  # (线路名, 地址) 依次尝试
+    source: str = ""          # 当前正在用的线路，界面上可以显示
     verify: str = ""          # "" 未校验 / ok 通过 / bad 不符
     created_at: float = field(default_factory=time.time)
     cancel: threading.Event = field(default_factory=threading.Event)
@@ -68,44 +75,28 @@ class _DownloadTask(QRunnable):
         job = self.job
         manager = self.manager
         part = Path(job.dest + ".part")
+        failures: list[str] = []
         try:
             part.parent.mkdir(parents=True, exist_ok=True)
-            start = part.stat().st_size if part.exists() else 0
-            headers = {"User-Agent": USER_AGENT}
-            if start:
-                headers["Range"] = f"bytes={start}-"
             manager.sig_state.emit(job.key, "running", "")
-
-            written = start
-            last_emit = 0.0
-            with requests.get(
-                job.url, stream=True, headers=headers, timeout=(10, 45), proxies=manager.proxies()
-            ) as resp:
-                if resp.status_code == 416:
-                    part.unlink(missing_ok=True)
-                    raise RuntimeError("服务器不接受断点续传，已重置，请重新下载")
-                resp.raise_for_status()
-                if resp.status_code == 200 and start:
-                    written = 0  # 服务器忽略了 Range，从头写
-                length = int(resp.headers.get("Content-Length") or 0)
-                total = length + (written if resp.status_code == 206 else 0)
-                if total:
-                    job.total = total
-                mode = "ab" if written else "wb"
-                with open(part, mode) as fh:
-                    for chunk in resp.iter_content(_CHUNK):
-                        if job.cancel.is_set():
-                            manager.sig_state.emit(job.key, "paused", "")
-                            manager.sig_progress.emit(job.key, written, total, time.time())
-                            return
-                        if not chunk:
-                            continue
-                        fh.write(chunk)
-                        written += len(chunk)
-                        now = time.time()
-                        if now - last_emit >= 0.15:
-                            manager.sig_progress.emit(job.key, written, total, now)
-                            last_emit = now
+            attempts = job.sources or [("直连", job.url)]
+            for label, url in attempts:
+                if job.cancel.is_set():
+                    manager.sig_state.emit(job.key, "paused", "")
+                    return
+                job.source = label
+                try:
+                    written = self._stream(job, manager, part, url)
+                    break
+                except _Cancelled:
+                    manager.sig_state.emit(job.key, "paused", "")
+                    return
+                except Exception as exc:  # noqa: BLE001 - 换下一条线路继续
+                    failures.append(f"{label}: {str(exc) or exc.__class__.__name__}")
+                    continue
+            else:
+                hint = "；".join(failures[-3:]) or "没有可用线路"
+                raise RuntimeError(f"下载失败，所有线路都不通（{hint}）")
 
             final = Path(job.dest)
             final.parent.mkdir(parents=True, exist_ok=True)
@@ -126,6 +117,52 @@ class _DownloadTask(QRunnable):
             manager.sig_state.emit(job.key, "done", "")
         except Exception as exc:  # noqa: BLE001
             manager.sig_state.emit(job.key, "error", str(exc) or exc.__class__.__name__)
+
+    def _stream(self, job: "DownloadJob", manager: "DownloadManager", part: Path, url: str) -> int:
+        """从一条线路里把字节拉到 .part；失败抛异常（已写入的字节保留，换线路还能续）。"""
+        start = part.stat().st_size if part.exists() else 0
+        headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
+        if start:
+            headers["Range"] = f"bytes={start}-"
+        written = start
+        last_emit = 0.0
+        with requests.get(
+            url,
+            stream=True,
+            headers=headers,
+            timeout=(8, 25),
+            proxies=manager.proxies(),
+            allow_redirects=True,
+        ) as resp:
+            if resp.status_code == 416:
+                part.unlink(missing_ok=True)
+                raise RuntimeError("服务器不接受断点续传")
+            if resp.status_code >= 400:
+                raise RuntimeError(f"HTTP {resp.status_code}")
+            if resp.status_code == 200 and start:
+                written = 0  # 服务器忽略了 Range，从头写
+            length = int(resp.headers.get("Content-Length") or 0)
+            total = length + (written if resp.status_code == 206 else 0)
+            if total:
+                job.total = total
+            mode = "ab" if written else "wb"
+            with open(part, mode) as fh:
+                for chunk in resp.iter_content(_CHUNK):
+                    if job.cancel.is_set():
+                        raise _Cancelled()
+                    if not chunk:
+                        continue
+                    fh.write(chunk)
+                    written += len(chunk)
+                    now = time.time()
+                    if now - last_emit >= 0.15:
+                        manager.sig_progress.emit(job.key, written, total, now)
+                        last_emit = now
+        if written <= 0:
+            raise RuntimeError("服务器返回了空内容")
+        if job.total and written < job.total:
+            raise RuntimeError(f"下载不完整（{written}/{job.total} 字节）")
+        return written
 
 
 def _sha256_file(path: Path) -> str:
@@ -175,7 +212,13 @@ class DownloadManager(QObject):
         self._pump()
 
     # ------------------------------------------------------------------ 队列
-    def enqueue(self, repo: Repo, release: Release, asset: Asset) -> DownloadJob:
+    def enqueue(
+        self,
+        repo: Repo,
+        release: Release,
+        asset: Asset,
+        sources: list[tuple[str, str]] | None = None,
+    ) -> DownloadJob:
         key = f"{repo.full_name}@{release.tag}::{asset.name}"
         existing = self.jobs.get(key)
         if existing and existing.state in ("pending", "running", "paused"):
@@ -194,6 +237,7 @@ class DownloadManager(QObject):
             avatar=repo.avatar,
             description=repo.description,
             digest=asset.digest or "",
+            sources=list(sources) if sources else accelerated_sources(asset.url),
         )
         self.jobs[key] = job
         if key not in self.order:
@@ -202,6 +246,19 @@ class DownloadManager(QObject):
         self.changed.emit()
         self._pump()
         return job
+
+    def enqueue_update(self, info) -> DownloadJob:
+        """「检查更新」下载：把新版本安装包塞进同一个下载队列（带加速线路与校验）。"""
+        repo = Repo(full_name=UPSTREAM, name=APP_NAME, description="GitHub App Store 的新版本")
+        release = Release(tag=info.latest, name=info.name or info.latest)
+        asset = Asset(
+            name=info.asset_name or f"GitHubAppStore_{info.latest}_Setup.exe",
+            size=info.asset_size,
+            url=info.url,
+            platform=current_platform(),
+            digest=info.digest or "",
+        )
+        return self.enqueue(repo, release, asset, sources=info.source_list())
 
     def _running_count(self) -> int:
         return sum(1 for j in self.jobs.values() if j.state == "running")

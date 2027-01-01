@@ -6,9 +6,23 @@ import sys
 
 APP_NAME = "GitHub App Store"
 APP_ID = "GitHubAppStore"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 APP_TAGLINE = "把 GitHub 变成你的应用商店"
 APP_REPO = "https://github.com"
+
+# 本程序自己的上游仓库（检查更新、读取最新发行版都看它）
+UPSTREAM = "ResQasn/github-app-store"
+UPSTREAM_RELEASES = f"https://github.com/{UPSTREAM}/releases"
+
+# 下载加速前缀：直接拼在 https://github.com/... 前面即可（社区服务，第三方）。
+# 顺序即优先级：先直连，直连失败再按顺序换加速节点。
+DOWNLOAD_MIRRORS: list[tuple[str, str]] = [
+    ("直连", ""),
+    ("gh-proxy", "https://gh-proxy.com/"),
+    ("ghproxy.net", "https://ghproxy.net/"),
+    ("ghfast", "https://ghfast.top/"),
+    ("moeyy", "https://github.moeyy.xyz/"),
+]
 
 USER_AGENT = f"{APP_ID}/{APP_VERSION}"
 

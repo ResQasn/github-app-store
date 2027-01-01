@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PyQt5.QtCore import (
     pyqtProperty,
+    QUrl,
     QEasingCurve,
     QPropertyAnimation,
     QRectF,
@@ -12,7 +13,17 @@ from PyQt5.QtCore import (
     QTimer,
     pyqtSignal,
 )
-from PyQt5.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPixmap
+from PyQt5.QtGui import (
+    QColor,
+    QTextDocument,
+    QFont,
+    QFontMetrics,
+    QImage,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+)
 from PyQt5.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
@@ -21,6 +32,7 @@ from PyQt5.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -533,3 +545,67 @@ class Toast(QFrame):
             pass
         if self._effect.opacity() < 0.05:
             self.hide()
+
+
+class NetTextBrowser(QTextBrowser):
+    """能显示网络图片的 QTextBrowser。
+
+    QTextBrowser 默认只会读 qrc / 本地文件，README 里的 http 图片一律是空白 ——
+    这就是「图片加载不出来」的主因。这里把 http(s) 图片改成：先返回 1px 占位，
+    后台线程去抓（多候选地址 + 磁盘缓存），抓到后注册进 document 资源并重排一次。
+    """
+
+    _images: dict[str, QImage] = {}
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._pending: set[str] = set()
+
+    def loadResource(self, rtype, url):  # noqa: N802 - Qt 接口
+        try:
+            is_image = rtype == QTextDocument.ResourceType.ImageResource
+        except AttributeError:  # 老写法
+            is_image = rtype == QTextDocument.ImageResource
+        if is_image and isinstance(url, QUrl) and url.scheme() in ("http", "https"):
+            key = url.toString()
+            image = self._images.get(key)
+            if image is not None:
+                return image
+            self._queue(key)
+            placeholder = QImage(1, 1, QImage.Format_ARGB32)
+            placeholder.fill(0)
+            return placeholder
+        return super().loadResource(rtype, url)
+
+    # ------------------------------------------------------------------
+    def _queue(self, url: str) -> None:
+        if url in self._pending:
+            return
+        self._pending.add(url)
+        settings = ctx().settings
+
+        def work() -> bytes:
+            from ..api import fetch_bytes
+
+            return fetch_bytes(url, settings=settings)
+
+        def ok(data) -> None:
+            self._pending.discard(url)
+            image = QImage.fromData(data or b"")
+            if image.isNull():
+                return
+            if len(self._images) > 120:
+                self._images.clear()
+            self._images[url] = image
+            doc = self.document()
+            try:
+                doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl(url), image)
+            except AttributeError:
+                doc.addResource(QTextDocument.ImageResource, QUrl(url), image)
+            doc.markContentsDirty(0, doc.characterCount())
+            self.viewport().update()
+
+        def fail(_exc) -> None:
+            self._pending.discard(url)
+
+        ctx().bg.submit(work, ok, fail)

@@ -103,6 +103,28 @@ QWidget {
     font-size: 13px;
 }
 
+/* ------------------------------ 对话框（无边框圆角） ------------------------------ */
+QFrame#dialogCard {
+    background-color: $surface;
+    border: 1px solid $border_strong;
+    border-radius: 14px;
+}
+QLabel#dialogTitle {
+    color: $text;
+    font-size: 17px;
+    font-weight: 700;
+}
+QLabel#dialogText {
+    color: $dim;
+    font-size: 13px;
+}
+QLabel#updateTag {
+    color: $ok;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
 QToolTip {
     background-color: $surface_hover;
     color: $text;

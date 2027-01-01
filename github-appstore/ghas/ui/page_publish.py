@@ -169,6 +169,7 @@ class PublishPage(ScrollPage):
         super().__init__(margins=(28, 16, 24, 30), spacing=0, parent=parent)
         self.apps: list[PublishedApp] = load_published()
         self._preview: Repo | None = None
+        self._offline_full = ""
         self._build()
         self._rebuild()
 
@@ -183,7 +184,11 @@ class PublishPage(ScrollPage):
         card = vbox(form_card, (18, 16, 18, 16), 10)
         card.addWidget(label("上架一个项目", "groupTitle"))
         card.addWidget(
-            label("填 GitHub 仓库地址，校验通过后会写进本地清单，出现在「我上架的」里。", "hint")
+            label(
+                "只填 GitHub 仓库地址就行：回车 = 校验并上架。校验过的会写进本地清单，"
+                "同时并进本机目录，搜名字就能搜到。",
+                "hint",
+            )
         )
         card.addSpacing(6)
 
@@ -328,6 +333,14 @@ class PublishPage(ScrollPage):
         if not full:
             self._set_status("填一个 owner/repo 形式的地址，比如 localsend/localsend", error=True)
             return
+        if self._offline_full == full and self.check_btn.text() == "离线直接上架":
+            # 上一次校验失败（多半是网络），用户再点一次就走离线路径，不卡在这里
+            self._offline_full = ""
+            owner, _, name = full.partition("/")
+            self.check_btn.setText("校验并上架")
+            self._commit(Repo(full_name=full, name=name or full, owner=owner,
+                              html_url=f"https://github.com/{full}"))
+            return
         if any(a.full_name.lower() == full.lower() for a in self.apps):
             self._set_status(f"{full} 已经在你上架的清单里了", error=True)
             return
@@ -370,9 +383,13 @@ class PublishPage(ScrollPage):
 
         def fail(exc):
             self.check_btn.setEnabled(True)
-            self.check_btn.setText("校验并上架")
             self.preview_box.hide()
-            self._set_status(f"校验失败：{exc}", error=True)
+            self._offline_full = full
+            self.check_btn.setText("离线直接上架")
+            self._set_status(
+                f"校验失败：{exc}。再点一次按钮可以先离线加进清单，等网络恢复后重新校验。",
+                error=True,
+            )
 
         ctx().bg.submit(work, ok, fail)
 
@@ -389,6 +406,10 @@ class PublishPage(ScrollPage):
         )
         self.apps.insert(0, app)
         save_published(self.apps)
+        try:  # 立刻并进本地目录：搜一下就能看到刚上架的
+            ctx().catalog.refresh_local()
+        except Exception:  # noqa: BLE001
+            pass
         self.repo_input.clear()
         self.note_input.clear()
         self._rebuild()
