@@ -1,0 +1,188 @@
+; GitHub App Store —— Windows 安装程序（NSIS 3 · Windows 7 / 老机器构建）
+;
+; 编译（Linux 上即可，不需要 Windows）：
+;   NSISDIR=/tmp/nsisroot/usr/share/nsis /tmp/nsisroot/usr/bin/makensis \
+;       packaging/GitHubAppStore_Qt5_Setup.nsi
+;
+; 前提：先跑 python tools/build_win_qt5.py，组装出 ${STAGE}：
+;   runtime\   Python 3.8.10 embeddable + PyQt5 5.15.11 / Qt 5.15.2（裁剪）+ ctranslate2 / sentencepiece / numpy / requests / markdown
+;   app\       run.py、ghas 包（含 1007 应用离线目录）、assets、win_selfcheck.py
+;
+; 安装包本身约 60 MB（不含翻译模型）。模型在组件页勾选后由
+; `runtime\pythonw.exe app\run.py --download-model` 现场下载（Qt 进度窗、断点续传、三源自动切换）。
+
+!define STAGE "/home/user/tmp/winbuild/stage/GitHubAppStore"
+!define VCRT "/home/user/tmp/winbuild/cache/vc_redist.x64.exe"
+!define APP "GitHub App Store"
+!define APPID "GitHubAppStore"
+!define VER "1.2.1"
+!define PUBLISHER "GitHub App Store"
+
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+
+Name "${APP}"
+OutFile "GitHubAppStore_v${VER}_Setup_for_Win7.exe"
+InstallDir "$LOCALAPPDATA\Programs\GitHub App Store"
+InstallDirRegKey HKCU "Software\${APPID}" "InstallDir"
+RequestExecutionLevel user
+Unicode true
+SetCompressor /SOLID lzma
+SetCompressorDictSize 64
+BrandingText "${APP} · 把 GitHub 变成应用商店"
+
+VIProductVersion "${VER}.0"
+VIAddVersionKey "ProductName" "${APP}"
+VIAddVersionKey "FileDescription" "${APP} 安装程序（自带 Python 3.8，支持 Windows 7）"
+VIAddVersionKey "FileVersion" "${VER}"
+VIAddVersionKey "ProductVersion" "${VER}"
+VIAddVersionKey "CompanyName" "${PUBLISHER}"
+VIAddVersionKey "LegalCopyright" "开源示例程序，安装包不含翻译模型"
+
+; ---------------------------------------------------------------- 界面外观
+!define MUI_ABORTWARNING
+!define MUI_ICON "${STAGE}\app\assets\ghas.ico"
+!define MUI_UNICON "${STAGE}\app\assets\ghas.ico"
+!define MUI_HEADERIMAGE
+!define MUI_WELCOMEPAGE_TITLE "安装 ${APP}"
+!define MUI_WELCOMEPAGE_TEXT "给 Windows 7 和老机器准备的同一套应用商店。$\r$\n$\r$\n· 浏览 1007 个开源桌面软件，看说明、挑版本、直接下官方安装包$\r$\n· 内置离线目录，不联网也能先逛；六条免 Token 的国内线路自动加速$\r$\n· README 一键译成中文，用随程序内置的小模型本地推理，不联网$\r$\n$\r$\n自带 Python 3.8 运行时，不需要你另装 Python；不需要管理员权限，不写系统目录。"
+!define MUI_FINISHPAGE_TITLE "装好了"
+!define MUI_FINISHPAGE_TEXT "${APP} 已安装到：$\r$\n$INSTDIR$\r$\n$\r$\n想看使用说明，见安装目录里的「使用说明.txt」。$\r$\n内置翻译模型若已下载，现在就能离线翻译 README；没下也没关系，第一次点「译成中文」会提示下载。"
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "立即启动 ${APP}"
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+; ---------------------------------------------------------------- 主程序
+Section "主程序（必需，约 180 MB）" SEC_APP
+  SectionIn RO
+  ${If} ${FileExists} "$INSTDIR\runtime\python312.dll"
+    MessageBox MB_OKCANCEL|MB_ICONINFORMATION \
+      "这台电脑上已经装了另一版 GitHub App Store（Windows 10 / 11 那一版）。$\r$\n$\r$\n同一时间只需要一个：这一版是给 Windows 7 / 老机器用的，继续装会替换掉那一版。$\r$\n$\r$\n要继续吗？" \
+      /SD IDOK IDOK +2
+    Abort
+    ; 用户选「确定」要继续：先把上一版的运行时和程序清掉，避免 python312 / python38 混在一起
+    DetailPrint "清理上一版的运行时与程序文件…"
+    RMDir /r "$INSTDIR\runtime"
+    RMDir /r "$INSTDIR\app"
+  ${EndIf}
+  ; 老 Win7 若从没打过 Universal CRT 补丁，Qt5 会加载失败（装完点图标没反应）。
+  ; 只在缺 ucrtbase.dll 时静默补一次；Win10 / Win11 自带，这一步整段跳过，用户看不到。
+  ${IfNot} ${FileExists} "$WINDIR\System32\ucrtbase.dll"
+    DetailPrint "检测到系统缺 Universal CRT（老 Win7），正在静默安装 VC++ 运行库…"
+    InitPluginsDir
+    SetOutPath "$PLUGINSDIR"
+    File "/oname=$PLUGINSDIR\vc_redist.x64.exe" "${VCRT}"
+    ExecWait '"$PLUGINSDIR\vc_redist.x64.exe" /install /quiet /norestart' $0
+    Delete "$PLUGINSDIR\vc_redist.x64.exe"
+    DetailPrint "vc_redist 退出码 $0（0 = 成功，1638 = 已装过，3010 = 重启后生效）"
+  ${EndIf}
+
+  SetOutPath "$INSTDIR"
+  SetOverwrite on
+  File /r "${STAGE}\*.*"
+
+  ; 1.1 版留下的快捷方式（那时带 (Qt5) 后缀），升级时一并清掉
+  Delete "$SMPROGRAMS\GitHub App Store (Qt5).lnk"
+  Delete "$DESKTOP\GitHub App Store (Qt5).lnk"
+
+  CreateDirectory "$SMPROGRAMS"
+  CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\runtime\pythonw.exe" '"$INSTDIR\app\run.py"' \
+                 "$INSTDIR\app\assets\ghas.ico" 0 SW_SHOWNORMAL "" "${APP}"
+
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  WriteRegStr HKCU "Software\${APPID}" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\${APPID}" "Version" "${VER}"
+
+  ; 装机自检：确认自带运行时能加载界面库、翻译库、离线目录
+  DetailPrint "自检运行时环境（Python / 界面库 / 翻译库 / 离线目录）…"
+  nsExec::ExecToStack '"$INSTDIR\runtime\python.exe" "$INSTDIR\app\win_selfcheck.py"'
+  Pop $0
+  Pop $1
+  DetailPrint "自检退出码 $0"
+  ${If} $0 != 0
+    MessageBox MB_ICONEXCLAMATION "运行时自检没通过，程序可能启动不了。$\r$\n$\r$\n$1$\r$\n$\r$\n请把这段信息发给开发者；也可以继续安装，在安装目录运行 runtime\python.exe app\win_selfcheck.py 复现（日志在 app\selfcheck.log）。"
+  ${EndIf}
+
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "DisplayName" "${APP}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "DisplayIcon" "$INSTDIR\app\assets\ghas.ico"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "DisplayVersion" "${VER}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "Publisher" "${PUBLISHER}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "NoModify" "1"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "NoRepair" "1"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "EstimatedSize" $0
+SectionEnd
+
+; ---------------------------------------------------------------- 翻译模型
+Section "内置翻译模型（轻量 79 MB，安装时下载）" SEC_MODEL
+  SetDetailsPrint both
+  DetailPrint "启动模型下载窗口：三个源自动挑能用的，支持断点续传。"
+  DetailPrint "轻量档 79 MB，一般半分钟到两分钟下完；窗口里能看到进度，也可以中途取消。"
+  DetailPrint "想要更高质量的长文翻译，装好后在 设置 → 翻译 → 模型档位 里切到标准档（601 MB）。"
+
+  ${If} ${FileExists} "$PROFILE\.github-appstore\models\opus-mt-en-zh-ct2-int8\model.bin"
+    DetailPrint "检测到已有轻量翻译模型（PySide6 版共用同一个目录），跳过下载。"
+  ${ElseIfNot} ${FileExists} "$INSTDIR\runtime\pythonw.exe"
+    DetailPrint "没找到内置的 Python 运行时，跳过模型下载。"
+  ${Else}
+    ExecWait '"$INSTDIR\runtime\pythonw.exe" "$INSTDIR\app\run.py" --download-model' $0
+    DetailPrint "模型下载结束（退出码 $0）。"
+    ${If} $0 != 0
+      DetailPrint "模型没下完 —— 不要紧，程序第一次点「译成中文」时会再提示（设置 → 翻译也能重试）。"
+    ${EndIf}
+  ${EndIf}
+SectionEnd
+
+; ---------------------------------------------------------------- 桌面快捷方式
+Section "创建桌面快捷方式" SEC_DESK
+  CreateShortCut "$DESKTOP\${APP}.lnk" "$INSTDIR\runtime\pythonw.exe" '"$INSTDIR\app\run.py"' \
+                 "$INSTDIR\app\assets\ghas.ico" 0 SW_SHOWNORMAL "" "${APP}"
+SectionEnd
+
+; ---------------------------------------------------------------- 组件说明
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_APP} \
+    "主程序 + 自带 Python 3.8.10 运行时（不需要另装 Python，Win7 也能跑）。无边框圆角窗口、深浅双主题、断点续传下载、1007 个应用离线目录。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MODEL} \
+    "内置翻译模型 Opus-MT 英中（int8，79 MB）。装上之后 README 翻译完全离线，不联网、不要 Key。取消勾选也能装完，之后在 设置 → 翻译 里再下；想更准还能切到 601 MB 的标准档。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESK} "在桌面放一个快捷方式。开始菜单里的快捷方式总会创建。"
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; ---------------------------------------------------------------- 完成页启动
+Function LaunchApp
+  Exec '"$INSTDIR\runtime\pythonw.exe" "$INSTDIR\app\run.py"'
+FunctionEnd
+
+; ---------------------------------------------------------------- 卸载
+Section "Uninstall"
+  Delete "$DESKTOP\${APP}.lnk"
+  Delete "$SMPROGRAMS\${APP}.lnk"
+
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}"
+  DeleteRegKey HKCU "Software\${APPID}"
+
+  MessageBox MB_YESNO|MB_ICONQUESTION \
+    "是否一并删除配置、缓存与内置翻译模型？$\r$\n$\r$\n位置：$PROFILE\.github-appstore$\r$\n（含 79 MB 轻量模型，若切过标准档则 601 MB；选「否」则保留，重装或另一个版本都能直接用）" \
+    /SD IDNO IDNO KeepData
+    DetailPrint "删除配置与模型…"
+    RMDir /r "$PROFILE\.github-appstore"
+  KeepData:
+
+  DetailPrint "删除程序文件…"
+  RMDir /r "$INSTDIR"
+SectionEnd

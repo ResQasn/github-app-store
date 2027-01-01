@@ -1,0 +1,6 @@
+PyQt5>=5.15
+requests>=2.28
+Markdown>=3.4
+# 内置翻译模型（NLLB-200 int8）的推理库；不装也能跑，只是翻译要退回词表模式
+ctranslate2>=4.0
+sentencepiece>=0.1.99

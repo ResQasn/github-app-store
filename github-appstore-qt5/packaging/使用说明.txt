@@ -1,0 +1,58 @@
+GitHub App Store · Windows 7 / 老机器构建 —— 使用说明
+=========================================
+
+启动
+    双击桌面或开始菜单里的「GitHub App Store」。
+    也可以直接跑：runtime\pythonw.exe app\run.py
+    命令行模式：runtime\python.exe app\run.py --download-model   下载内置翻译模型
+                runtime\python.exe app\run.py --model-status     查看模型状态
+
+第一次启动
+    · 浏览、搜索、下载都能直接用，不需要 GitHub Token、不需要联网配置。
+    · 想用 README「译成中文」的话，下翻译模型（默认轻量 79 MB，一两分钟）：
+      设置 → 翻译 → 下载模型（带进度、可断点续传、三个源自动挑），
+      或者用上面的 --download-model。
+      嫌不够准可以去 设置 → 翻译 → 模型档位 切「标准（601 MB）」，换档会自动重下。
+    · 没下模型也能点翻译，界面会提示去下载。
+
+设置里能改什么
+    · 外观：深色 / 浅色
+    · 账号与网络：GitHub Token（可选，填了额度 5000 次/小时）、API 线路（默认自动挑）
+    · 翻译：内置模型 / 词表降级 / 在线接口（OpenAI 兼容、GitHub Models）
+    · 下载：并发数、下载前是否确认来源
+
+数据放哪
+    %USERPROFILE%\.github-appstore\
+        settings.json    设置
+        models\          翻译模型（轻量 79 MB / 标准 601 MB，可删，删了重下）
+        cache\           接口与译文缓存
+        downloads\       下载的安装包
+    卸载时可以选择是否连这些一起删。
+
+自检
+    双击安装目录里的 app\诊断.bat：会自检运行时、再真的构建一次主窗口，
+    出错的话把下面的 Traceback 发出来即可。启动失败日志在
+    %USERPROFILE%\.github-appstore\startup.log
+    runtime\python.exe app\win_selfcheck.py
+    会打印 Python / 界面库 / Qt 版本、翻译库、内置目录（1007 个应用）是否完好，
+    同时写一份 app\selfcheck.log。
+
+系统要求
+    Windows 7 SP1 / 8 / 10 / 11，64 位。
+    自带 Python 3.8.10 运行时和界面库，不需要另装 Python，也不需要再单独装 VC 运行库
+    （运行库已内联在安装目录的 runtime\ 里）。
+    Win7 老机器如果启动报「计算机缺少 msvcp140.dll / api-ms-win-crt-*.dll」，
+    说明系统从没打过 UCRT 补丁，手动装一次微软「Visual C++ 2015-2022 x64 运行库」
+    （vc_redist.x64.exe）即可，之后不用再管。Win10 / Win11 都自带，遇不到这个问题。
+
+同一时间只装一个
+    两个安装包是同一个产品，应用名、安装目录、快捷方式都叫「GitHub App Store」。
+    后装的那个会替换前一个，不需要先卸载。
+
+卸载
+    控制面板 → 程序和功能 → GitHub App Store，或运行安装目录里的 uninstall.exe。
+    不会动你的下载文件和别的程序。
+
+安全提示
+    本程序只下载 GitHub 各仓库 Release 里的安装包，不自动运行、不做安全校验。
+    下载前会弹窗显示来源，「设置 → 下载」里可以关掉确认，但建议保留。

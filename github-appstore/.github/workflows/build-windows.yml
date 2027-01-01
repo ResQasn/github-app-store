@@ -1,0 +1,60 @@
+name: 构建 Windows 安装包
+
+# 推一个 tag（如 v1.0.0）或手动触发，自动产出：
+#   GitHubAppStore-Setup-x64.exe   ← 安装版
+#   GitHubAppStore-win64.zip       ← 绿色版（解压即用）
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pillow
+
+      - name: 生成图标
+        run: python tools/make_icons.py
+
+      - name: PyInstaller 打包
+        run: pyinstaller ghas.spec --noconfirm
+
+      - name: 安装 NSIS
+        run: choco install nsis -y --no-progress
+
+      - name: 生成安装包
+        run: |
+          & "C:\Program Files (x86)\NSIS\makensis.exe" packaging\installer.nsi
+        shell: pwsh
+
+      - name: 打包绿色版
+        run: Compress-Archive -Path dist/GitHubAppStore/* -DestinationPath GitHubAppStore-win64.zip
+        shell: pwsh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GitHubAppStore-windows
+          path: |
+            GitHubAppStore-Setup-x64.exe
+            GitHubAppStore-win64.zip
+
+      - name: 发 Release（推 tag 时）
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            GitHubAppStore-Setup-x64.exe
+            GitHubAppStore-win64.zip
+          body: |
+            内置 1000+ 应用目录、本地神经翻译模型（首次使用前下载约 601 MB）、免 Token 的六线路探测。
+            需要 64 位 Windows 10 或更高版本（PySide6 6.x 不支持 Windows 7）。
