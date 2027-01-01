@@ -240,7 +240,9 @@ class PublishPage(ScrollPage):
         pv_info.addWidget(self.preview_meta)
         pv.addLayout(pv_info, 1)
         self.preview_row.addWidget(self.preview_box, 1)
-        self.preview_row.setParent(form_card)
+        # 这里以前多写了一句 self.preview_row.setParent(form_card)：
+        # layout 已经归属 form_card，再 addLayout 到 card 上 Qt 就报
+        # "layout QHBoxLayout already has a parent"，预览行会在两处来回搬。
         card.addLayout(self.preview_row)
         self.preview_box.hide()
         self.content.addWidget(form_card)
