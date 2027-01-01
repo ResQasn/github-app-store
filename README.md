@@ -31,8 +31,8 @@ GitHub 是全世界最大的开源软件仓库，但它不是应用商店：找�
 
 | 版本 | 适用系统 | 安装包 |
 |---|---|---|
-| 主版 | Windows 10 / 11 | `GitHubAppStore_v1.2.31_Setup.exe`（60.3 MB） |
-| Win7 版 | Windows 7 / 8 / 8.1 / 10 / 11 | `GitHubAppStore_v1.2.31_Setup_for_Win7.exe`（38.9 MB） |
+| 主版 | Windows 10 / 11 | `GitHubAppStore_v1.2.32_Setup.exe`（50.4 MB） |
+| Win7 版 | Windows 7 / 8 / 8.1 / 10 / 11 | `GitHubAppStore_v1.2.32_Setup_for_Win7.exe`（37.3 MB） |
 
 两个安装包都在 [Releases](../../releases) 里。界面和功能完全一致，区别只在运行时：主版用 Python 3.12 + PySide6（Qt 6），Win7 版用 Python 3.8 + PyQt5（Qt 5.15）。
 
