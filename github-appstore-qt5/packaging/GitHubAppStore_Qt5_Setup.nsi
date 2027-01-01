@@ -12,10 +12,9 @@
 ; `runtime\pythonw.exe app\run.py --download-model` 现场下载（Qt 进度窗、断点续传、三源自动切换）。
 
 !define STAGE "/home/user/tmp/winbuild/stage/GitHubAppStore"
-!define VCRT "/home/user/tmp/winbuild/cache/vc_redist.x64.exe"
 !define APP "GitHub App Store"
 !define APPID "GitHubAppStore"
-!define VER "1.2.2"
+!define VER "1.2.3"
 !define PUBLISHER "GitHub App Store"
 
 !include "MUI2.nsh"
@@ -77,16 +76,13 @@ Section "主程序（必需，约 180 MB）" SEC_APP
     RMDir /r "$INSTDIR\runtime"
     RMDir /r "$INSTDIR\app"
   ${EndIf}
-  ; 老 Win7 若从没打过 Universal CRT 补丁，Qt5 会加载失败（装完点图标没反应）。
-  ; 只在缺 ucrtbase.dll 时静默补一次；Win10 / Win11 自带，这一步整段跳过，用户看不到。
+  ; 1.2.3 起安装包不再携带、也不再安装任何运行库：
+  ; msvcp140 / vcruntime140 / concrt140 等已随 Qt5 目录内联（见 build_win_qt5.py），
+  ; 只有极老的 Win7（没打过 KB2999226）缺系统级 ucrtbase.dll 时才需要用户自己补。
+  ; 这里只提示一次，不下载、不执行任何安装程序。
   ${IfNot} ${FileExists} "$WINDIR\System32\ucrtbase.dll"
-    DetailPrint "检测到系统缺 Universal CRT（老 Win7），正在静默安装 VC++ 运行库…"
-    InitPluginsDir
-    SetOutPath "$PLUGINSDIR"
-    File "/oname=$PLUGINSDIR\vc_redist.x64.exe" "${VCRT}"
-    ExecWait '"$PLUGINSDIR\vc_redist.x64.exe" /install /quiet /norestart' $0
-    Delete "$PLUGINSDIR\vc_redist.x64.exe"
-    DetailPrint "vc_redist 退出码 $0（0 = 成功，1638 = 已装过，3010 = 重启后生效）"
+    MessageBox MB_ICONINFORMATION|MB_OK \
+      "这台系统缺少 Universal CRT（Windows 7 常见，KB2999226）。$\r$\n$\r$\n程序自带运行库已随安装包一并铺好，通常仍能正常启动；若点图标没反应，装一次微软 KB2999226 后重启即可。"
   ${EndIf}
 
   SetOutPath "$INSTDIR"

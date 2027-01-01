@@ -9,7 +9,9 @@ from PyQt5.QtWidgets import QDialog, QFrame, QPushButton, QTextBrowser, QVBoxLay
 from ..api import markdown_to_html
 from ..constants import fmt_size
 from ..theme import make_palette
+from ..context import ctx
 from .base import hbox, label, vbox  # noqa: F401
+from .dialog import style_card
 
 
 class UpdateDialog(QDialog):
@@ -20,16 +22,18 @@ class UpdateDialog(QDialog):
         self.info = info
         self.download_requested = False
 
-        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        palette = make_palette(ctx().settings.theme, ctx().settings.accent)
+        self.setWindowTitle("检查更新")
+        self.setWindowFlags(Qt.Dialog | Qt.WindowCloseButtonHint)
         self.setModal(True)
         self.setMinimumWidth(620)
+        self.setStyleSheet(f"QDialog {{ background: {palette['bg']}; }}")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         card = QFrame()
         card.setObjectName("dialogCard")
-        card.setAttribute(Qt.WA_StyledBackground, True)
+        style_card(card, palette)
         outer.addWidget(card)
 
         body = vbox(card, (24, 22, 24, 18), 0)
@@ -43,14 +47,6 @@ class UpdateDialog(QDialog):
         size = f" · 安装包 {fmt_size(info.asset_size)}" if info.asset_size else ""
         body.addWidget(label(f"当前版本 {info.current} → 最新 {info.latest}{size}", "dialogText"))
         body.addSpacing(14)
-
-        palette = make_palette()
-        try:
-            from ..context import ctx
-
-            palette = make_palette(ctx().settings.theme, ctx().settings.accent)
-        except Exception:  # noqa: BLE001
-            pass
 
         notes = QTextBrowser()
         notes.setObjectName("notesView")

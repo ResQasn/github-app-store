@@ -186,7 +186,7 @@ class ReleaseCard(QFrame):
             sorted_assets = sorted(release.assets, key=_asset_rank)
             wrap = QWidget()
             inner = vbox(wrap, (0, 0, 0, 0), 6)
-            for asset in sorted_assets[:14]:
+            for asset in sorted_assets:  # 全部列出，不再砍到 14 个
                 row = AssetRow(repo_full_name, release, asset, self._download)
                 inner.addWidget(row)
                 self.rows.append(row)
@@ -243,6 +243,8 @@ class DetailPage(QWidget):
         super().__init__(parent)
         self._repo: Repo | None = None
         self._releases: list[Release] = []
+        # 首屏先来 30 个版本（GitHub 一页最多 100）；不够再点「加载更多」
+        self._release_limit = 30
         self._release_cards: list[ReleaseCard] = []
         self._tab = "about"
         self._palette = make_palette(ctx().settings.theme, ctx().settings.accent)
@@ -455,6 +457,7 @@ class DetailPage(QWidget):
         self._repo = repo
         self._releases = []
         self._release_cards = []
+        self._release_limit = 30
         self._token += 1
         token = self._token
 
@@ -495,7 +498,7 @@ class DetailPage(QWidget):
 
         self._refresh_install_state()
 
-        ctx().bg.submit(lambda: ctx().api.releases(repo.full_name, 6), lambda r: self._on_releases(token, r), lambda e: self._on_releases_fail(token, e))
+        ctx().bg.submit(lambda: ctx().api.releases(repo.full_name, self._release_limit), lambda r: self._on_releases(token, r), lambda e: self._on_releases_fail(token, e))
         ctx().bg.submit(lambda: ctx().api.readme(repo.full_name), lambda r: self._on_readme(token, r), lambda e: self._on_readme_fail(token, e))
 
     def _on_readme(self, token: int, text: str) -> None:
@@ -570,7 +573,32 @@ class DetailPage(QWidget):
             card.bind_repo(self._repo)
             self._release_cards.append(card)
             self.releases_layout.addWidget(card)
+        # 只显示了一部分版本时给个「加载更多」：之前固定 6 个，用户以为作者只发了这么几版
+        if len(self._releases) >= self._release_limit and self._release_limit < 100:
+            more = QPushButton(f"加载更多版本（已显示 {len(self._releases)} 个）")
+            more.setObjectName("ghostBtn")
+            more.setCursor(Qt.CursorShape.PointingHandCursor)
+            more.clicked.connect(self._load_more_releases)
+            self.releases_layout.addWidget(more)
         self._sync_downloads()
+
+    def _load_more_releases(self) -> None:
+        if not self._repo:
+            return
+        self._release_limit = 100
+        token = self._token
+        full_name = self._repo.full_name
+        ctx().bg.submit(
+            lambda: ctx().api.releases(full_name, self._release_limit),
+            lambda r: self._on_more_releases(token, r),
+            lambda e: None,
+        )
+
+    def _on_more_releases(self, token: int, releases: list[Release]) -> None:
+        if token != self._token or not releases:
+            return
+        self._releases = releases
+        self._render_releases()
 
     def _switch_tab(self, key: str) -> None:
         self._tab = key

@@ -182,11 +182,11 @@ class PublishPage(ScrollPage):
         form_card = QFrame()
         form_card.setObjectName("groupCard")
         card = vbox(form_card, (18, 16, 18, 16), 10)
-        card.addWidget(label("上架一个项目", "groupTitle"))
+        card.addWidget(label("手动上传一个应用", "groupTitle"))
         card.addWidget(
             label(
-                "只填 GitHub 仓库地址就行：回车 = 校验并上架。校验过的会写进本地清单，"
-                "同时并进本机目录，搜名字就能搜到。",
+                "填 GitHub 仓库地址，回车 = 校验 → 写进本机清单 → 提交到公共目录。"
+                "提交成功后，所有客户端下次启动都会静默同步到它；商店里已经有的会直接告诉你。",
                 "hint",
             )
         )
@@ -207,7 +207,7 @@ class PublishPage(ScrollPage):
         row1.addWidget(cat_tag)
         row1.addWidget(self.cat_button)
 
-        self.check_btn = QPushButton("校验并上架")
+        self.check_btn = QPushButton("校验并上传")
         self.check_btn.setObjectName("primaryBtn")
         self.check_btn.setFixedHeight(36)
         self.check_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -281,8 +281,9 @@ class PublishPage(ScrollPage):
         note = vbox(note_card, (18, 14, 18, 14), 6)
         note.addWidget(label("说明", "groupTitle"))
         for line in (
-            "· 上架只是写本地清单，不会真的把项目提交到 GitHub 或任何服务器。",
-            "· 想真正发布安装包，请在 GitHub 上给自己的仓库建 Release 并上传构建产物。",
+            "· 本机清单写在 ~/published.json；「上传到公共目录」会把这条记录提交到 ghas-catalog 仓库。",
+            "· 上传需要发布令牌（设置 → 发布）：GitHub 个人访问令牌，勾 repo 权限即可，程序不内置任何密钥。",
+            "· 公共目录是公开只读的，任何人、任何客户端都能拉到；想真正发安装包，请在自己的仓库建 Release。",
             "· 导入的清单来自他人，里面的仓库地址没有经过任何审核，下载前请自行判断。",
         ):
             item = label(line, "hint")
@@ -337,12 +338,20 @@ class PublishPage(ScrollPage):
             # 上一次校验失败（多半是网络），用户再点一次就走离线路径，不卡在这里
             self._offline_full = ""
             owner, _, name = full.partition("/")
-            self.check_btn.setText("校验并上架")
+            self.check_btn.setText("校验并上传")
             self._commit(Repo(full_name=full, name=name or full, owner=owner,
                               html_url=f"https://github.com/{full}"))
             return
         if any(a.full_name.lower() == full.lower() for a in self.apps):
             self._set_status(f"{full} 已经在你上架的清单里了", error=True)
+            return
+        known = None
+        try:
+            known = ctx().catalog.get(full)
+        except Exception:  # noqa: BLE001
+            known = None
+        if known is not None:
+            self._set_status(f"商店里已经有了：{known.full_name}（{known.name}），不用再上传", error=True)
             return
 
         self.check_btn.setEnabled(False)
@@ -360,7 +369,7 @@ class PublishPage(ScrollPage):
         def ok(result):
             repo, releases = result
             self.check_btn.setEnabled(True)
-            self.check_btn.setText("校验并上架")
+            self.check_btn.setText("校验并上传")
             self._preview = repo
             self.preview_avatar.set_url(repo.avatar)
             self.preview_name.setText(repo.name)
@@ -377,9 +386,8 @@ class PublishPage(ScrollPage):
                 return
             self._commit(repo)
             self.preview_box.hide()
-            self._set_status(
-                f"已上架 {repo.name} · 别人点进去就能看到官方 Release 里的安装包"
-            )
+            self._set_status(f"已加到本机清单：{repo.name}")
+            self._upload_remote(repo)
 
         def fail(exc):
             self.check_btn.setEnabled(True)
@@ -414,6 +422,46 @@ class PublishPage(ScrollPage):
         self.note_input.clear()
         self._rebuild()
         toast(self, f"已上架 {repo.name}", "ok")
+
+    def _upload_remote(self, repo: Repo) -> None:
+        """把这条应用提交到公共目录（ghas-catalog），让所有客户端都能同步到。"""
+        from .. import remote
+
+        token = (ctx().settings.publish_token or "").strip()
+        if not token:
+            self._set_status(
+                "已经加在本机了。要让别的客户端也看到，去「设置 → 发布」填一个 GitHub 发布令牌，再点一次上传。",
+                error=True,
+            )
+            return
+        app = {
+            "full_name": repo.full_name,
+            "name": repo.name,
+            "description": repo.description,
+            "stars": repo.stars,
+            "forks": repo.forks,
+            "language": repo.language,
+            "avatar": repo.avatar,
+            "topics": list(repo.topics)[:8],
+            "category": self.cat_button.current(),
+            "note": self.note_input.text().strip()[:60],
+            "added_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        self._set_status(f"正在把 {repo.name} 提交到公共目录 …")
+
+        def work():
+            return remote.upload_app(token, app)
+
+        def ok(result):
+            good, message = result
+            self._set_status(message, error=not good)
+            toast(self, message, "ok" if good else "warn")
+
+        def fail(exc):
+            self._set_status(f"上传失败：{exc}", error=True)
+            toast(self, f"上传失败：{exc}", "error")
+
+        ctx().bg.submit(work, ok, fail)
 
     def _remove(self, full_name: str) -> None:
         dialog = ConfirmDialog(

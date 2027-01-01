@@ -6,7 +6,7 @@ import sys
 
 APP_NAME = "GitHub App Store"
 APP_ID = "GitHubAppStore"
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 APP_TAGLINE = "把 GitHub 变成你的应用商店"
 APP_REPO = "https://github.com"
 
@@ -22,6 +22,11 @@ DOWNLOAD_MIRRORS: list[tuple[str, str]] = [
     ("ghproxy.net", "https://ghproxy.net/"),
     ("ghfast", "https://ghfast.top/"),
     ("moeyy", "https://github.moeyy.xyz/"),
+    ("ghproxy.cc", "https://ghproxy.cc/"),
+    ("gitproxy.click", "https://gitproxy.click/"),
+    ("ghps.cc", "https://ghps.cc/"),
+    ("99988866", "https://gh.api.99988866.xyz/"),
+    ("gitmirror", "https://hub.gitmirror.com/"),
 ]
 
 USER_AGENT = f"{APP_ID}/{APP_VERSION}"
@@ -41,6 +46,14 @@ API_ROUTES: list[tuple[str, str]] = [
     ("ghfast 中转", "https://ghfast.top/https://api.github.com"),
     ("llkk 中转", "https://gh.llkk.cc/https://api.github.com"),
     ("kkgithub 镜像", "https://api.kkgithub.com"),
+    # 2026-12 新增的 5 条国内中转（前缀式，走 Cloudflare 或国内节点）。
+    # 这些是社区公益服务，时好时坏：auto 模式的探测会把当下不通的直接跳过，
+    # 所以多放几条只是提高「总有一条活着」的概率，不影响正常速度。
+    ("ghproxy.cc", "https://ghproxy.cc/https://api.github.com"),
+    ("gitproxy.click", "https://gitproxy.click/https://api.github.com"),
+    ("ghps.cc", "https://ghps.cc/https://api.github.com"),
+    ("99988866 中转", "https://gh.api.99988866.xyz/https://api.github.com"),
+    ("gitmirror 镜像", "https://hub.gitmirror.com/https://api.github.com"),
     ("直连 api.github.com", "https://api.github.com"),
 ]
 

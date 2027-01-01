@@ -133,6 +133,23 @@ class Catalog:
                 continue
             seen.add(key)
             merged.append(repo)
+
+        # 远端目录（公共数据仓库里用户上架的条目）也一起并进来：
+        # 读的是已缓存的 remote_catalog.json，不在这里发网络请求，启动路径保持零等待。
+        try:
+            from . import remote as _remote
+
+            for app in _remote.load_cache().apps:
+                full = (app.get("full_name") or "").strip()
+                key = full.lower()
+                if not full or key in seen:
+                    continue
+                seen.add(key)
+                merged.append(_remote.to_repo(app))
+                self.cats[key] = [app.get("category") or "dev"]
+        except Exception:  # noqa: BLE001 - 远端目录坏掉也不能挡住本地目录
+            pass
+
         self.entries = merged
         self._by_name = {r.full_name.lower(): r for r in merged}
         self._hay.clear()
@@ -141,6 +158,26 @@ class Catalog:
     @property
     def count(self) -> int:
         return len(self.entries)
+
+    def apply_remote(self, state) -> int:
+        """后台同步完远端目录后调用：把新条目补进来，返回新增数量。"""
+        from . import remote as _remote
+
+        before = len(self.entries)
+        for app in state.apps:
+            full = (app.get("full_name") or "").strip()
+            key = full.lower()
+            if not full or key in self._by_name:
+                continue
+            repo = _remote.to_repo(app)
+            self.entries.append(repo)
+            self._by_name[key] = repo
+            self.cats[key] = [app.get("category") or "dev"]
+        added = len(self.entries) - before
+        if added:
+            self._hay.clear()
+            self._query_cache.clear()
+        return added
 
     def get(self, full_name: str) -> Repo | None:
         return self._by_name.get((full_name or "").lower())

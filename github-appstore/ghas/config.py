@@ -46,6 +46,7 @@ def default_download_dir() -> str:
 class Settings:
     """用户设置。所有字段都带默认值，便于旧配置文件平滑升级。"""
 
+    language: str = "zh"                   # 界面语言（16 种，见 ghas/i18n.py）
     theme: str = "dark"                    # dark / light
     accent: str = "green"                  # green / blue / purple / amber
     token: str = ""                        # GitHub Personal Access Token（可选）
@@ -59,6 +60,8 @@ class Settings:
     readme_images: bool = True
     confirm_download: bool = True
     auto_check_update: bool = True          # 启动后台静默检查新版本
+    publish_token: str = ""                 # 上架到公共目录用的 GitHub 令牌（只用于写入）
+    remote_sync: bool = True                # 启动后台静默拉取公共目录（其他客户端上架的应用）
     page_size: int = 24
     installed_repos: list[str] = field(default_factory=list)
     favorites: list[str] = field(default_factory=list)      # 「我的收藏」里的 owner/repo
@@ -68,7 +71,7 @@ class Settings:
     translate_base: str = "https://api.deepseek.com/v1"
     translate_key: str = ""
     translate_model: str = ""               # github 用 openai/gpt-4o-mini，openai 默认 deepseek-chat
-    auto_translate: bool = False           # 卡片简介自动翻译成中文
+    auto_translate: bool = True            # 卡片简介自动翻译成中文（走离线模型 + 磁盘缓存）
     model_tier: str = "auto"               # 翻译模型档位：auto / lite（79MB）/ standard（601MB）
     model_prompted: bool = False           # 已经问过「要不要下载翻译模型」
 

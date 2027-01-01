@@ -20,6 +20,7 @@ from .. import api as api_mod
 from ..context import ctx
 from ..theme import make_palette
 from .base import hbox, label, vbox
+from .dialog import style_card
 
 
 class NotesDialog(QDialog):
@@ -33,18 +34,19 @@ class NotesDialog(QDialog):
         published: str = "",
     ):
         super().__init__(parent)
-        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setWindowTitle(title)
+        # 原生标题栏即可：无边框 + 透明底在某些 Windows 上会露出一张空窗
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.WindowCloseButtonHint)
         self.setModal(True)
         self.resize(760, 620)
 
         palette = make_palette(ctx().settings.theme)
+        self.setStyleSheet(f"QDialog {{ background: {palette['bg']}; }}")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         card = QFrame()
         card.setObjectName("dialogCard")
-        # 透明窗口里靠 QSS 画卡片底：必须显式打开 styled background，否则整窗透明
-        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        style_card(card, palette)
         outer.addWidget(card)
 
         root = vbox(card, (22, 18, 22, 16), 0)

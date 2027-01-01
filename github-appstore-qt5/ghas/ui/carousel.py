@@ -18,7 +18,7 @@ from PyQt5.QtCore import QEasingCurve, QPropertyAnimation, QRect, QRectF, Qt, QT
 from PyQt5.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap
 from PyQt5.QtWidgets import QLabel, QPushButton, QWidget
 
-from .. import icons
+from .. import i18n, icons
 
 BANNER_DIR = Path(__file__).resolve().parent.parent.parent / "assets" / "banners"
 
@@ -144,7 +144,7 @@ class _Slide(QWidget):
         self.title_label.setObjectName("bannerTitle")
         self.sub_label = QLabel(sub, self)
         self.sub_label.setObjectName("bannerSub")
-        self.go = QPushButton("看看这个", self)
+        self.go = QPushButton(i18n.t("btn.look"), self)
         self.go.setObjectName("bannerGo")
         self.go.setCursor(Qt.PointingHandCursor)
         self.go.setFixedHeight(30)

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QWidget
 
 from .. import icons
 from ..api import ApiError, RateLimited, Repo
+from .. import i18n
 from ..constants import (
     CATEGORIES,
     CATEGORY_MAP,
@@ -341,10 +342,11 @@ class StorePage(ScrollPage):
         self.chips_host = QWidget()
         self.chip_layout = FlowLayout(self.chips_host, 0, 8)
         for key, text, _query, icon_name in CATEGORIES:
-            chip = QPushButton(text)
+            chip = QPushButton(i18n.t(f"cat.{key}"))
             chip.setObjectName("chip")
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
             chip.setProperty("category", key)
+            chip.setProperty("i18n", f"cat.{key}")
             chip.clicked.connect(lambda _checked=False, k=key: self.set_category(k))
             self._chips[key] = chip
             self.chip_layout.addWidget(chip)
@@ -353,7 +355,7 @@ class StorePage(ScrollPage):
 
         # --- 编辑精选
         # --- 刚刚上新
-        self.new_header = SectionHeader("刚刚上新", "每 15 小时上架 2 个没出现过的应用")
+        self.new_header = SectionHeader(i18n.t("sec.fresh"), i18n.t("sec.fresh.sub"))
         self.new_grid = RepoGrid()
         self.new_grid.open_repo.connect(self.open_repo.emit)
         self.content.addWidget(self.new_header)
@@ -361,7 +363,7 @@ class StorePage(ScrollPage):
         self.content.addWidget(self.new_grid)
         self.content.addSpacing(26)
 
-        self.featured_header = SectionHeader("编辑精选", "挑出来的 16 个，每个都能下到官方安装包")
+        self.featured_header = SectionHeader(i18n.t("sec.featured"), i18n.t("sec.featured.sub"))
         self.featured_grid = RepoGrid()
         self.featured_grid.open_repo.connect(self.open_repo.emit)
         self.content.addWidget(self.featured_header)
@@ -370,10 +372,10 @@ class StorePage(ScrollPage):
         self.content.addSpacing(26)
 
         # --- 全部应用
-        self.all_header = SectionHeader("全部应用", "")
+        self.all_header = SectionHeader(i18n.t("sec.all"), "")
         self.sort_button = DropdownButton(SORTS, self._sort)
         self.sort_button.changed.connect(self._on_sort)
-        self.refresh_button = QPushButton("刷新")
+        self.refresh_button = QPushButton(i18n.t("btn.refresh"))
         self.refresh_button.setObjectName("ghostBtn")
         self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.refresh_button.setFixedHeight(32)
@@ -401,21 +403,24 @@ class StorePage(ScrollPage):
 
         left = vbox(spacing=8)
         total = ctx().catalog.count
-        badge = Pill(f"开源应用 · 收录 {total:,} 个 · 直达官方 Release")
+        badge = Pill(i18n.t("hero.badge").format(total=f"{total:,}"))
         badge.setParent(hero)
+        self._hero_badge = badge
         holder = hbox(spacing=8)
         holder.addWidget(badge)
         holder.addStretch(1)
         left.addLayout(holder)
 
-        title = label("把 GitHub 变成你的应用商店", "heroTitle")
+        title = label(i18n.t("hero.title"), "heroTitle")
+        self._hero_title = title
         left.addWidget(title)
         sub = label(
-            "浏览全球开发者的开源作品，挑版本、看说明、下载安装包 —— 全部直达仓库官方发布。",
+            i18n.t("hero.sub"),
             "heroSub",
         )
         sub.setWordWrap(True)
         sub.setMaximumWidth(660)
+        self._hero_sub = sub
         left.addWidget(sub)
         left.addStretch(1)
         row.addLayout(left, 1)
@@ -425,7 +430,8 @@ class StorePage(ScrollPage):
         self.hero_count = label("0", "statValue")
         self.hero_count.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.hero_count.setStyleSheet("font-size: 26px; font-weight: 800;")
-        caption = label("个应用已装到本地", "statLabel")
+        caption = label(i18n.t("hero.installed.unit"), "statLabel")
+        self._hero_caption = caption
         caption.setAlignment(Qt.AlignmentFlag.AlignRight)
         icon_label = QLabel()
         icon_label.setPixmap(icons.pixmap("package", "#4C8DFF", 26))
@@ -455,6 +461,34 @@ class StorePage(ScrollPage):
             chip.setProperty("active", "true" if key == self._category else "false")
             chip.style().unpolish(chip)
             chip.style().polish(chip)
+
+    def _relayout_chips(self) -> None:
+        for chip in self._chips.values():
+            chip.adjustSize()
+            chip.updateGeometry()
+        self.chip_layout.setGeometry(self.chips_host.rect())
+        self.chips_host.updateGeometry()
+
+    def relabel(self) -> None:
+        """换界面语言后重刷分类 chip 与区块标题（不重建卡片，所以不下线数据）。"""
+        for key, chip in self._chips.items():
+            chip.setText(i18n.t(f"cat.{key}"))
+        self.new_header.set_title(i18n.t("sec.fresh"))
+        self.new_header.set_sub(i18n.t("sec.fresh.sub"))
+        self.featured_header.set_title(i18n.t("sec.featured"))
+        self.featured_header.set_sub(i18n.t("sec.featured.sub"))
+        self.all_header.set_title(i18n.t("sec.all"))
+        self.refresh_button.setText(i18n.t("btn.refresh"))
+        self._hero_title.setText(i18n.t("hero.title"))
+        self._hero_sub.setText(i18n.t("hero.sub"))
+        self._hero_badge.setText(i18n.t("hero.badge").format(total=f"{ctx().catalog.count:,}"))
+        self._hero_caption.setText(i18n.t("hero.installed.unit"))
+        for slide in getattr(self.carousel, "_slides", []):
+            slide.go.setText(i18n.t("btn.look"))
+        # 换了语言 chip 宽窄会变（中文两字 ↔ 英文 "Developer"），FlowLayout 只在
+        # setGeometry 时重排，所以这里手动把它重排一次，否则文字会被裁掉边。
+        # 页面此刻可能还没显示完（rect 还是旧的），推迟到下一轮事件循环再排一次。
+        QTimer.singleShot(0, self._relayout_chips)
 
     def set_category(self, key: str) -> None:
         if key == self._category:

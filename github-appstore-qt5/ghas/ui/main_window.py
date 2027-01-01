@@ -5,12 +5,14 @@ from __future__ import annotations
 import os
 import threading
 
-from PyQt5.QtCore import QSize, Qt, QTimer, pyqtSignal
+from PyQt5.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QGuiApplication, QKeySequence, QLinearGradient, QPainter
 from PyQt5.QtWidgets import (
     QShortcut,
     QApplication,
     QFrame,
+    QGraphicsOpacityEffect,
+    QLabel,
     QLineEdit,
     QPushButton,
     QStackedWidget,
@@ -22,6 +24,7 @@ from .. import nmt
 from ..api import Repo
 from ..constants import APP_NAME, APP_TAGLINE, APP_VERSION
 from ..context import ctx
+from .. import i18n
 from ..theme import ACCENTS, build_qss, make_palette
 from .base import Toast, hbox, label, vbox
 from .dialog import ConfirmDialog
@@ -87,11 +90,11 @@ class Sidebar(QWidget):
         root.addSpacing(22)
 
         items = [
-            ("store", "发现", "compass"),
-            ("search", "搜索", "search"),
-            ("library", "我的应用", "package"),
-            ("publish", "发布", "upload"),
-            ("settings", "设置", "settings"),
+            ("store", i18n.t("nav.store"), "compass"),
+            ("search", i18n.t("nav.search"), "search"),
+            ("library", i18n.t("nav.library"), "package"),
+            ("publish", i18n.t("nav.publish"), "upload"),
+            ("settings", i18n.t("nav.settings"), "settings"),
         ]
         for key, text, icon_name in items:
             button = QPushButton(text)
@@ -100,6 +103,7 @@ class Sidebar(QWidget):
             button.setFixedHeight(38)
             button.setIconSize(QSize(18, 18))
             button.clicked.connect(lambda _c=False, k=key: self.navigate.emit(k))
+            button.setProperty("i18n", f"nav.{key}")
             self._buttons[key] = button
             self._colors[key] = icon_name
             root.addWidget(button)
@@ -110,9 +114,9 @@ class Sidebar(QWidget):
         self.status_card = QFrame()
         self.status_card.setObjectName("groupCard")
         card = vbox(self.status_card, (12, 10, 12, 10), 3)
-        self.status_title = label("本地状态", "cardOwner")
+        self.status_title = label(i18n.t("side.status"), "cardOwner")
         card.addWidget(self.status_title)
-        self.status_line = label("还没有安装应用", "hint")
+        self.status_line = label(i18n.t("side.none"), "hint")
         self.status_line.setWordWrap(True)
         card.addWidget(self.status_line)
         root.addWidget(self.status_card)
@@ -140,11 +144,11 @@ class Sidebar(QWidget):
         installed = len(ctx().store.apps)
         jobs = len(ctx().downloads.active_jobs())
         if installed == 0 and jobs == 0:
-            self.status_line.setText("还没有安装应用")
+            self.status_line.setText(i18n.t("side.none"))
         elif jobs:
-            self.status_line.setText(f"已安装 {installed} 个 · 下载中 {jobs} 个")
+            self.status_line.setText(f"{installed} · {jobs}")
         else:
-            self.status_line.setText(f"已安装 {installed} 个应用")
+            self.status_line.setText(f"{installed}")
 
 
 class TitleBar(QFrame):
@@ -173,7 +177,8 @@ class TitleBar(QFrame):
 
         self.search = QLineEdit()
         self.search.setObjectName("searchBox")
-        self.search.setPlaceholderText("  搜索 GitHub 应用，回车确认")
+        self.search.setPlaceholderText(i18n.t("search.placeholder"))
+        self.search.setProperty("i18nPh", "search.placeholder")
         self.search.setFixedWidth(320)
         self.search.setFixedHeight(36)
         self.search.returnPressed.connect(self._submit)
@@ -271,9 +276,49 @@ class MainWindow(FramelessWindow):
         # 首屏稳定后，趁空闲把设置页建好：用户点「设置」时就不用等构建了
         QTimer.singleShot(3000, self._prewarm_settings)
         # 装完先问一句要不要下翻译模型（安装包里不带模型，601 MB 太大）
-        QTimer.singleShot(2600, self._maybe_prompt_model)
+        # v1.2.3：不再启动就弹「下载翻译模型」确认框。用户反馈「为什么总是出现这个」——
+        # 弹窗改成只在真正点「译成中文」/「下载模型」时才出现，启动路径上一个弹窗都不留。
+        # QTimer.singleShot(2600, self._maybe_prompt_model)
         # 首屏稳定后再静默查一次新版本（放最后，别跟首屏请求抢带宽）
         QTimer.singleShot(6800, self._check_update_quietly)
+        # 公共目录同步：别的客户端上架的应用，启动后悄悄拉一次，谁也不用点
+        QTimer.singleShot(3600, self._sync_catalog_quietly)
+
+    def _sync_catalog_quietly(self, force: bool = False, announce: bool = False) -> None:
+        """静默同步公共目录（ghas-catalog）。失败不打扰用户，成功有新条目才轻提示。"""
+        if not force and not getattr(ctx().settings, "remote_sync", True):
+            return
+        from .. import remote
+
+        def work():
+            return remote.fetch(force=force)
+
+        def ok(state):
+            added = 0
+            try:
+                added = ctx().catalog.apply_remote(state)
+            except Exception:  # noqa: BLE001
+                return
+            if added:
+                try:
+                    self.store_page.set_local("")
+                except Exception:  # noqa: BLE001
+                    pass
+                if announce:
+                    self.toast.show_message(f"目录已同步，新增 {added} 个应用", "ok")
+            elif announce:
+                self.toast.show_message(
+                    f"目录已是最新（{len(getattr(state, 'apps', []))} 个公共条目）", "info"
+                )
+
+        def fail(exc):
+            if announce:
+                self.toast.show_message(f"同步失败：{exc}", "warn")
+
+        try:
+            ctx().bg.submit(work, ok, fail)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _check_update_quietly(self) -> None:
         """启动后的静默检查更新：没更新不打扰，出错也不提示。"""
@@ -412,15 +457,38 @@ class MainWindow(FramelessWindow):
 
     def _set_page_meta(self, key: str) -> None:
         meta = {
-            "store": ("发现", "挑一个开源应用，直接拿到官方安装包"),
-            "search": ("搜索", "支持 stars:>1000、topic:rust 这类 GitHub 语法"),
-            "library": ("我的应用", "下载队列与本机已安装"),
-            "publish": ("发布", "把你的项目上架到这家商店"),
-            "settings": ("设置", "外观、网络与下载偏好"),
-            "detail": ("应用详情", "版本、说明与安装包"),
+            "store": (i18n.t("nav.store"), i18n.t("page.store.sub")),
+            "search": (i18n.t("nav.search"), i18n.t("page.search.sub")),
+            "library": (i18n.t("nav.library"), i18n.t("page.library.sub")),
+            "publish": (i18n.t("nav.publish"), i18n.t("page.publish.sub")),
+            "settings": (i18n.t("nav.settings"), i18n.t("page.settings.sub")),
+            "detail": ("应用详情", i18n.t("page.detail.sub")),
         }
         title, sub = meta.get(key, ("GitHub App Store", APP_TAGLINE))
         self.titlebar.set_page(title, sub)
+
+    def retranslate(self) -> None:
+        """切换界面语言后把骨架文案重刷一遍（不重建页面，所以不会闪）。"""
+        try:
+            for key, button in self.sidebar._buttons.items():
+                button.setText(i18n.t(f"nav.{key}"))
+            self.sidebar.status_title.setText(i18n.t("side.status"))
+            self.sidebar.update_status()
+            self.titlebar.search.setPlaceholderText(i18n.t("search.placeholder"))
+            self.store_page.relabel()
+            current = self._current_page_key() if hasattr(self, "_current_page_key") else "store"
+            self._set_page_meta(current)
+            i18n.apply(self)
+        except Exception:  # noqa: BLE001 - 换语言失败不该影响使用
+            pass
+
+    def _current_page_key(self) -> str:
+        page = self.stack.currentWidget() if hasattr(self, "stack") else None
+        for key, widget in (("store", self.store_page), ("search", self.search_page),
+                            ("library", self.library_page), ("publish", self.publish_page)):
+            if page is widget:
+                return key
+        return "store"
 
     def _on_search_typed(self, text: str) -> None:
         """边输入边在离线目录里过滤：不用等回车，也不用等网络。"""
@@ -530,6 +598,11 @@ class MainWindow(FramelessWindow):
         settings = ctx().settings
         self.palette_tokens = make_palette(settings.theme, settings.accent)
         palette = self.palette_tokens
+        if not initial:
+            # 换肤要重刷整棵控件树的 QSS（1000+ 控件，实测 300~400 ms）。
+            # 与其让界面「点下去没反应半秒」，不如盖一张当前画面快照 + 一行字，
+            # 换完再淡出 —— 用户看到的是「正在切换」，不是「卡住了」。
+            self._show_theme_veil(palette)
 
         windows = [w for w in QApplication.topLevelWidgets() if w.isVisible()]
         for window in windows:
@@ -550,36 +623,118 @@ class MainWindow(FramelessWindow):
             self._theme_skip = tuple(hidden_pages)
             self._theme_pending = set(hidden_pages)
 
+        # 换肤这三五十毫秒里别让轮播 tick 插队抢重绘
+        carousel = getattr(self.store_page, "carousel", None)
+        if carousel is not None:
+            try:
+                carousel._timer.stop()
+            except Exception:  # noqa: BLE001
+                pass
         QApplication.instance().setStyleSheet(build_qss(palette))
         icons.clear_cache()
 
         QTimer.singleShot(0, lambda: self._theme_stage_body(palette, windows))
 
+    # 换肤时每帧最多处理这么多控件：一次遍历上千个控件要 100 ms 以上，
+    # 界面冻结期间用户看到的就是「点了切深浅，停半秒才变」。
+    THEME_CHUNK = 80
+
     def _theme_stage_body(self, palette: dict, windows: list) -> None:
+        settings = ctx().settings
+        mode = settings.theme
+        self.titlebar.refresh_icons(palette, mode)
+        self.sidebar.refresh_icons(palette["dim"])
+        accent = ACCENTS.get(settings.accent, ACCENTS["green"])[mode]
+        self.sidebar.logo.set_colors(accent[0], accent[1])
+
+        skip = self._theme_skip
+        queue: list[QWidget] = []
+        # 先把要跳过的页面里的控件 id 铺成集合：以前对每个控件都跑一遍 isAncestorOf，
+        # 1000+ 控件 × 4 个隐藏页 = 几千次树遍历，换肤就「卡一下」。
+        skip_ids: set[int] = set()
+        for root in skip:
+            skip_ids.add(id(root))
+            for child in root.findChildren(QWidget):
+                skip_ids.add(id(child))
+        for widget in self.findChildren(QWidget):
+            if not hasattr(widget, "apply_theme"):
+                continue
+            if skip_ids and id(widget) in skip_ids:
+                continue
+            queue.append(widget)
+        self._theme_queue = queue
+        self._theme_palette = palette
+        self._theme_pump(windows)
+
+    def _theme_pump(self, windows: list) -> None:
+        queue: list[QWidget] = getattr(self, "_theme_queue", [])
+        palette = getattr(self, "_theme_palette", {})
+        batch = queue[: self.THEME_CHUNK]
+        del queue[: self.THEME_CHUNK]
+        for widget in batch:
+            try:
+                widget.apply_theme(palette)
+            except Exception:  # noqa: BLE001
+                pass
+        if queue:
+            QTimer.singleShot(0, lambda: self._theme_pump(windows))
+        else:
+            self._theme_stage_tail(windows)
+
+    # ------------------------------------------------------- 换肤过渡遮罩
+    def _show_theme_veil(self, palette: dict) -> None:
         try:
-            settings = ctx().settings
-            mode = settings.theme
-            self.titlebar.refresh_icons(palette, mode)
-            self.sidebar.refresh_icons(palette["dim"])
-            accent = ACCENTS.get(settings.accent, ACCENTS["green"])[mode]
-            self.sidebar.logo.set_colors(accent[0], accent[1])
-            skip = self._theme_skip
-            for widget in self.findChildren(QWidget):
-                if skip and any(widget is r or r.isAncestorOf(widget) for r in skip):
-                    continue
-                if hasattr(widget, "apply_theme"):
-                    try:
-                        widget.apply_theme(palette)
-                    except Exception:  # noqa: BLE001
-                        pass
-        finally:
-            QTimer.singleShot(0, lambda: self._theme_stage_tail(windows))
+            shot = self.grab()
+        except Exception:  # noqa: BLE001
+            return
+        painter = QPainter(shot)
+        painter.fillRect(shot.rect(), QColor(0, 0, 0, 40))
+        painter.setPen(QColor(palette.get("text", "#FFFFFF")))
+        font = painter.font()
+        font.setPointSize(11)
+        painter.setFont(font)
+        painter.drawText(shot.rect(), Qt.AlignCenter, "正在切换主题…")
+        painter.end()
+
+        veil = getattr(self, "_veil", None)
+        if veil is None:
+            veil = QLabel(self)
+            veil.setObjectName("themeVeil")
+            veil.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            self._veil = veil
+        veil.setPixmap(shot)
+        veil.setGeometry(self.rect())
+        veil.show()
+        veil.raise_()
+
+    def _fade_theme_veil(self) -> None:
+        veil = getattr(self, "_veil", None)
+        if veil is None or not veil.isVisible():
+            return
+        effect = QGraphicsOpacityEffect(veil)
+        veil.setGraphicsEffect(effect)
+        anim = QPropertyAnimation(effect, b"opacity", self)
+        anim.setDuration(170)
+        anim.setStartValue(1.0)
+        anim.setEndValue(0.0)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.finished.connect(veil.hide)
+        # 引用要留住，否则动画对象被回收，遮罩会一直盖着
+        self._veil_anim = anim
+        anim.start()
 
     def _theme_stage_tail(self, windows: list) -> None:
+        carousel = getattr(self.store_page, "carousel", None)
+        if carousel is not None:
+            try:
+                carousel._timer.start()
+            except Exception:  # noqa: BLE001
+                pass
         for window in windows:
             window.setUpdatesEnabled(True)
             window.update()
         self.update()
+        self._fade_theme_veil()
         if getattr(self, "_theme_initial", False):
             return  # 首帧的 QSS 已经 setStyleSheet 过一次，不需要再整树 polish
         try:

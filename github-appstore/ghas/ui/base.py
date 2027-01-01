@@ -151,6 +151,30 @@ def clamp_text(text: str, metrics: QFontMetrics, width: int, max_lines: int = 2)
     return "\n".join(lines)
 
 
+class ClipLabel(QLabel):
+    """会把文字裁进自己矩形里的 QLabel。
+
+    QLabel 默认不裁剪：固定高度装不下两行时（高 DPI / 125% 缩放 / 大字体），
+    第二行会越过卡片底边画到外面去 —— 商店列表里那种「描述文字溢出卡片、和下一张卡重叠」
+    就是这个原因。这里把绘制裁到自身 rect，再按行高动态定高，两头都堵上。
+    """
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    @staticmethod
+    def height_for_lines(font: QFont, lines: int, pad: int = 2) -> int:
+        metrics = QFontMetrics(font)
+        return int(metrics.lineSpacing() * max(1, lines) + pad)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setClipRect(self.rect())
+        painter.end()
+        super().paintEvent(event)
+
+
 def rounded_pixmap(source: QPixmap, size: int, radius: int, ratio: float = 2.0) -> QPixmap:
     """把任意图片裁成带圆角的方图（按 cover 居中裁剪）。"""
     px = max(1, int(size * ratio))

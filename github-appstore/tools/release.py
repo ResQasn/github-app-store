@@ -80,10 +80,13 @@ def git_release(ver: str) -> None:
         print("[git]", " ".join(args))
         subprocess.run(args, cwd=ROOT, check=False)
 
+    branch = subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=ROOT,
+                            capture_output=True, text=True).stdout.strip() or "main"
     run("git", "add", "-A")
     run("git", "commit", "-m", f"release: v{ver}")
     run("git", "tag", "-f", f"v{ver}")
-    run("git", "push", "origin", "main")
+    # 本地分支可能叫 master，远端默认分支是 main：显式 <本地>:<远端>
+    run("git", "push", "origin", f"{branch}:main" if branch != "main" else "main")
     run("git", "push", "-f", "origin", f"v{ver}")
 
 

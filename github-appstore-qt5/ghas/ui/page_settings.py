@@ -28,6 +28,7 @@ from ..constants import (
     GITHUB_API,
     GITHUB_MIRROR,
 )
+from .. import i18n
 from ..context import ctx
 from ..theme import ACCENTS, ACCENT_LABELS, make_palette
 from .base import ToggleSwitch, hbox, label, vbox
@@ -68,6 +69,8 @@ class SettingsPage(ScrollPage):
         self._build_network()
         self.content.addSpacing(18)
         self._build_downloads()
+        self.content.addSpacing(18)
+        self._build_publish()
         self._build_translate()
         self.content.addSpacing(18)
         self._build_about()
@@ -123,6 +126,16 @@ class SettingsPage(ScrollPage):
             self._accent_buttons[key] = button
             accent_row.addWidget(button)
         body.addWidget(SettingRow("强调色", "按钮、选中态使用的品牌色。", accent_host))
+        self._divider(body)
+
+        self.lang_button = DropdownButton(
+            [(code, native) for code, _en, native in i18n.LANGS],
+            getattr(self.settings, "language", i18n.DEFAULT_LANG),
+        )
+        self.lang_button.changed.connect(self._set_language)
+        body.addWidget(
+            SettingRow(i18n.t("lang.name"), i18n.t("lang.hint"), self.lang_button)
+        )
 
         self._refresh_segments()
 
@@ -256,6 +269,75 @@ class SettingsPage(ScrollPage):
         self.update_switch = ToggleSwitch(getattr(self.settings, "auto_check_update", True))
         self.update_switch.toggled.connect(self._save_autocheck)
         body.addWidget(SettingRow("启动时检查更新", "后台静默查一次新版本，有更新才提示（走加速线路下载）。", self.update_switch))
+        self._divider(body)
+
+        self.sync_switch = ToggleSwitch(getattr(self.settings, "remote_sync", True))
+        self.sync_switch.toggled.connect(self._save_remote_sync)
+        body.addWidget(
+            SettingRow(
+                "启动时同步公共目录",
+                "内置目录在安装包里；别人手动上架的应用放在公共仓库里，启动后悄悄拉一次合并进来。",
+                self.sync_switch,
+            )
+        )
+
+    def _build_publish(self) -> None:
+        frame, body = self._group(
+            "发布",
+            "把应用上传到公共目录，所有客户端下次启动会自动同步到。"
+            "读取公开免 Token；写入需要你自己的 GitHub 个人访问令牌（勾 repo 权限即可）。",
+        )
+        self.content.addWidget(frame)
+
+        self.publish_token = QLineEdit(self.settings.publish_token)
+        self.publish_token.setObjectName("field")
+        self.publish_token.setEchoMode(QLineEdit.Password)
+        self.publish_token.setPlaceholderText("ghp_… / github_pat_…（不填就只能加在本机）")
+        self.publish_token.setFixedWidth(320)
+        self.publish_token.editingFinished.connect(self._save_publish_token)
+        body.addWidget(
+            SettingRow(
+                "GitHub 发布令牌",
+                "只用于把上架记录提交到 ghas-catalog 仓库，保存在本地 config.json，不会发给任何第三方。",
+                self.publish_token,
+            )
+        )
+        self._divider(body)
+
+        sync_btn = QPushButton("立即同步目录")
+        sync_btn.setObjectName("ghostBtn")
+        sync_btn.setFixedHeight(30)
+        sync_btn.setCursor(Qt.PointingHandCursor)
+        sync_btn.clicked.connect(self._sync_now)
+        self.remote_count = label("", "hint")
+        row_host = QWidget()
+        row = hbox(row_host, (0, 0, 0, 0), 10)
+        row.addWidget(sync_btn)
+        row.addWidget(self.remote_count, 1)
+        body.addWidget(SettingRow("公共目录", "也可以手动拉一次，看看有没有新上架的应用。", row_host))
+
+    def _sync_now(self) -> None:
+        from .. import remote
+
+        self.remote_count.setText("同步中…")
+
+        def work():
+            return remote.fetch(force=True)
+
+        def ok(state):
+            added = 0
+            try:
+                added = ctx().catalog.apply_remote(state)
+            except Exception:  # noqa: BLE001
+                pass
+            self.remote_count.setText(f"{len(state.apps)} 个公共条目，本次新增 {added}")
+            self._toast(f"目录已同步，新增 {added} 个应用", "ok")
+
+        def fail(exc):
+            self.remote_count.setText(f"同步失败：{exc}")
+            self._toast(f"同步失败：{exc}", "error")
+
+        ctx().bg.submit(work, ok, fail)
 
     def _build_translate(self) -> None:
         frame, body = self._group(
@@ -287,6 +369,17 @@ class SettingsPage(ScrollPage):
         self._divider(body)
 
         self._build_model_frame(body)
+        self._divider(body)
+
+        self.card_tr_switch = ToggleSwitch(getattr(self.settings, "auto_translate", True))
+        self.card_tr_switch.toggled.connect(self._save_card_translate)
+        body.addWidget(
+            SettingRow(
+                "卡片简介译成中文",
+                "商店列表里的英文简介自动翻成中文（先显示原文，译好后就地替换；译过的会缓存，不会重复算）。",
+                self.card_tr_switch,
+            )
+        )
         self._divider(body)
 
         self.tr_base = QLineEdit()
@@ -483,6 +576,14 @@ class SettingsPage(ScrollPage):
         ctx().apply_settings(self.settings)
         self._refresh_segments()
         self.appearance_changed.emit()
+
+    def _set_language(self, code: str) -> None:
+        self.settings.language = code
+        ctx().apply_settings(self.settings)
+        window = ctx().window
+        if window is not None and hasattr(window, "retranslate"):
+            window.retranslate()
+        self._toast(f"界面语言：{i18n.language_label(code)}", "ok")
 
     def _set_accent(self, key: str) -> None:
         if self.settings.accent == key:
@@ -791,6 +892,20 @@ class SettingsPage(ScrollPage):
     def _save_autocheck(self, checked: bool) -> None:
         self.settings.auto_check_update = checked
         ctx().apply_settings(self.settings)
+
+    def _save_remote_sync(self, checked: bool) -> None:
+        self.settings.remote_sync = checked
+        ctx().apply_settings(self.settings)
+
+    def _save_card_translate(self, checked: bool) -> None:
+        self.settings.auto_translate = checked
+        ctx().apply_settings(self.settings)
+        self._toast("已开启卡片翻译" if checked else "已关闭卡片翻译", "ok")
+
+    def _save_publish_token(self) -> None:
+        self.settings.publish_token = self.publish_token.text().strip()
+        ctx().apply_settings(self.settings)
+        self._toast("发布令牌已保存" if self.settings.publish_token else "已清空发布令牌", "ok")
 
     def _check_update_now(self) -> None:
         """手动检查更新：后台查，有更新就弹窗，没有就一句提示。"""

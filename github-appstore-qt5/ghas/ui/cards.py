@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import re
+
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QFontMetrics
 from PyQt5.QtWidgets import QFrame, QLabel, QPushButton, QSizePolicy, QWidget
 
 from ..api import Repo
+from .. import i18n
 from ..constants import PLATFORM_LABEL, current_platform, fmt_count
 from ..context import ctx
-from .base import Avatar, Pill, clamp_text, hbox, vbox
+from .base import Avatar, ClipLabel, Pill, clamp_text, hbox, vbox
+
+_CJK = re.compile(r"[\u4e00-\u9fff]")
 
 
 class ElidedLabel(QLabel):
@@ -48,18 +53,23 @@ class RepoCard(QFrame):
     action = pyqtSignal(object)
 
     PILL_SLOTS = 3
+    DESC_LINES = 2
+    PAD_X, PAD_TOP, PAD_BOTTOM = 15, 13, 12
 
     def __init__(self, repo: Repo | None = None, parent=None):
         super().__init__(parent)
         self.repo = repo
         self.setObjectName("card")
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(154)
         self.setMinimumWidth(280)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._platforms: list[str] = []
+        self._tr_source = ""      # 正在/已经送翻译的原文
+        self._tr_done = ""        # 已经拿到译文的那句原文
+        self._desc_h = ClipLabel.height_for_lines(self.font(), self.DESC_LINES, 4)
+        self.setFixedHeight(self._card_height())
 
-        root = vbox(self, (15, 13, 13, 12), 0)
+        root = vbox(self, (self.PAD_X, self.PAD_TOP, self.PAD_X, self.PAD_BOTTOM), 0)
 
         top = hbox(spacing=10)
         self.avatar = Avatar("", 46, 13, seed="", parent=self)
@@ -74,7 +84,7 @@ class RepoCard(QFrame):
         titles.addWidget(self.owner)
         top.addLayout(titles, 1)
 
-        self.button = QPushButton("获取")
+        self.button = QPushButton(i18n.t("btn.get"))
         self.button.setObjectName("getBtn")
         self.button.setCursor(Qt.PointingHandCursor)
         self.button.setFixedHeight(28)
@@ -82,12 +92,11 @@ class RepoCard(QFrame):
         top.addWidget(self.button, 0, Qt.AlignTop)
         root.addLayout(top)
 
-        self.desc = QLabel()
+        self.desc = ClipLabel()
         self.desc.setObjectName("cardDesc")
         self.desc.setWordWrap(False)
-        self.desc.setFixedHeight(36)
+        self.desc.setFixedHeight(self._desc_h)
         self.desc.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self.desc.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         root.addSpacing(6)
         root.addWidget(self.desc)
 
@@ -123,10 +132,19 @@ class RepoCard(QFrame):
         if repo is not None:
             self.bind(repo)
 
+    def _card_height(self) -> int:
+        """按当前字体行高算卡片高度，别写死 154 —— 125% 缩放 / 大字体下会装不下两行描述。"""
+        meta_h = ClipLabel.height_for_lines(self.font(), 1, 8)
+        computed = self.PAD_TOP + 46 + 6 + self._desc_h + 6 + meta_h + self.PAD_BOTTOM
+        return int(max(154, computed))
+
     # ------------------------------------------------------------------
     def bind(self, repo: Repo) -> None:
         """换一张卡的数据（不重建控件）。"""
         same = self.repo is not None and self.repo.full_name == repo.full_name
+        if not same:
+            self._tr_source = ""
+            self._tr_done = ""
         self.repo = repo
         self.title.setText(repo.name)
         self.owner.setText(repo.owner)
@@ -170,10 +188,66 @@ class RepoCard(QFrame):
             return
         available = max(90, self.width() - 30)
         metrics = QFontMetrics(self.desc.font())
-        self.desc.setText(clamp_text(self.repo.description or "暂无简介", metrics, available, 2))
+        source = self._description()
+        text = clamp_text(source or "暂无简介", metrics, available, self.DESC_LINES)
+        self.desc.setText(text)
         self.star.setText(f"★ {fmt_count(self.repo.stars)}")
         self.fork.setText(f"⑂ {fmt_count(self.repo.forks)}")
-        self.setToolTip(self.repo.description or self.repo.full_name)
+        self.setToolTip(self._full_description())
+        self._maybe_translate()
+
+    def _full_description(self) -> str:
+        desc = self.repo.description if self.repo else ""
+        zh = ctx().translated(desc) if (desc and _CJK.search(desc) is None) else desc
+        return zh or desc or ""
+
+    def _description(self) -> str:
+        """卡片上要显示的简介：开了自动翻译就用中文，没译好先用原文。"""
+        desc = self.repo.description if self.repo else ""
+        if not desc or not getattr(ctx().settings, "auto_translate", True):
+            return desc
+        if _CJK.search(desc):  # 本来就是中文
+            return desc
+        zh = ctx().translated(desc)
+        if zh and zh != desc:
+            self._tr_done = desc
+            return zh
+        return desc
+
+    def _maybe_translate(self) -> None:
+        """英文简介丢到后台翻，译好后就地换掉 —— 绝不阻塞滚动和搜索。"""
+        repo = self.repo
+        if repo is None:
+            return
+        desc = (repo.description or "").strip()
+        if not desc or _CJK.search(desc) or not getattr(ctx().settings, "auto_translate", True):
+            return
+        if self._tr_done == desc or self._tr_source == desc:
+            return
+        try:
+            if not ctx().translator.configured():
+                return  # 没下模型 / 没配服务，安静地显示原文
+        except Exception:  # noqa: BLE001
+            return
+        self._tr_source = desc
+
+        def work():
+            return ctx().translator.translate(desc)
+
+        def ok(text):
+            self._tr_source = ""
+            if not text or self.repo is None or self.repo.description != desc:
+                return  # 卡片已经被复用成别的应用了，别把译文贴错人
+            self._tr_done = desc
+            self._refresh_text()
+
+        def fail(exc):
+            self._tr_source = ""
+
+        try:
+            ctx().bg.submit(work, ok, fail)
+        except Exception:  # noqa: BLE001
+            self._tr_source = ""
 
     def refresh_state(self) -> None:
         """根据安装 / 下载状态更新按钮。"""
@@ -186,14 +260,14 @@ class RepoCard(QFrame):
             if job.state == "running":
                 text = f"{job.progress}%"
             elif job.state == "paused":
-                text = "已暂停"
+                text = i18n.t("btn.paused")
             else:
-                text = "等待中"
+                text = i18n.t("btn.queued")
         elif store.contains(self.repo.full_name):
-            text = "已安装"
+            text = i18n.t("btn.installed")
             state = "installed"
         else:
-            text = "获取"
+            text = i18n.t("btn.get")
         if self.button.text() == text and self.button.property("state") == state:
             return  # 没变就别重刷样式（unpolish/polish 不便宜）
         self.button.setText(text)
@@ -207,9 +281,8 @@ class RepoCard(QFrame):
             self.clicked.emit(self.repo)
         super().mouseReleaseEvent(event)
 
-    def apply_theme(self, palette: dict) -> None:
-        self.star.setStyleSheet(f"color: {palette['muted']};")
-        self.fork.setStyleSheet(f"color: {palette['muted']};")
+    # 卡片的星标/分叉颜色由 QSS 的 #cardMeta 统一给，不再逐个 setStyleSheet：
+    # 每张卡两个 setStyleSheet = 每次换肤上百次 style polish，是「切深浅卡一下」的主要来源。
 
 
 _LANG_COLORS = {
@@ -266,7 +339,9 @@ class SkeletonCard(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("skeletonCard")
-        self.setFixedHeight(154)
+        desc_h = ClipLabel.height_for_lines(self.font(), RepoCard.DESC_LINES, 4)
+        meta_h = ClipLabel.height_for_lines(self.font(), 1, 8)
+        self.setFixedHeight(int(max(154, 13 + 46 + 6 + desc_h + 6 + meta_h + 12)))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         root = vbox(self, (15, 15, 15, 14), 10)
 

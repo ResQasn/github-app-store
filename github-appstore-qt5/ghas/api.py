@@ -447,7 +447,7 @@ class GitHubAPI:
             raise
         return Release.from_json(data)
 
-    def releases(self, full_name: str, per_page: int = 8) -> list[Release]:
+    def releases(self, full_name: str, per_page: int = 30) -> list[Release]:
         data = self._request(f"/repos/{full_name}/releases", {"per_page": str(per_page)}, ttl=600)
         if not isinstance(data, list):
             return []
@@ -624,16 +624,22 @@ def markdown_to_html(text: str, full_name: str, branch: str, palette: dict[str, 
     if not text.strip():
         return ""
     text = text[:40000]
-    try:
-        import markdown as md_lib
+    from .rst import looks_like_rst, to_html as rst_to_html
 
-        body = md_lib.markdown(
-            text,
-            extensions=["fenced_code", "tables", "sane_lists"],
-            output_format="html5",
-        )
-    except Exception:  # noqa: BLE001 - 没有 markdown 库时退化为纯文本
-        body = "<pre>" + text.replace("&", "&amp;").replace("<", "&lt;") + "</pre>"
+    if looks_like_rst(text):
+        # README.rst（OBS Studio 这类老项目）：走 RST 转换，别再按 Markdown 直接吐源码
+        body = rst_to_html(text)
+    else:
+        try:
+            import markdown as md_lib
+
+            body = md_lib.markdown(
+                text,
+                extensions=["fenced_code", "tables", "sane_lists"],
+                output_format="html5",
+            )
+        except Exception:  # noqa: BLE001 - 没有 markdown 库时退化为纯文本
+            body = "<pre>" + text.replace("&", "&amp;").replace("<", "&lt;") + "</pre>"
 
     sizes = {1: 21, 2: 18, 3: 16, 4: 14, 5: 13, 6: 13}
     body = re.sub(
