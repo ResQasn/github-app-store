@@ -14,7 +14,7 @@
 !define STAGE "/home/user/tmp/winbuild/stage/GitHubAppStore"
 !define APP "GitHub App Store"
 !define APPID "GitHubAppStore"
-!define VER "1.3.0"
+!define VER "1.3.1"
 !define PUBLISHER "GitHub App Store"
 
 !include "MUI2.nsh"
@@ -70,6 +70,24 @@ VIAddVersionKey "LegalCopyright" "开源示例程序，安装包不含翻译模�
 ; ---------------------------------------------------------------- 主程序
 Section "主程序（必需，约 180 MB）" SEC_APP
   SectionIn RO
+  ; ---------------------------------------------------------------- 铺错位置自愈
+  ; 1.2.31 ~ 1.3.0 的安装脚本把 runtime / app 的内容直接写到了安装目录根下
+  ; （少了 SetOutPath，File /r 全铺在 $INSTDIR），所以那些版本双击必然没反应。
+  ; 这里把根目录里明显属于运行时和应用的残留清掉，再按正确结构重铺。
+  ${If} ${FileExists} "$INSTDIR\python38.dll"
+  ${OrIf} ${FileExists} "$INSTDIR\python312.dll"
+    DetailPrint "检测到上一次装错位置留下的文件，正在清理…"
+    RMDir /r "$INSTDIR\Lib"
+    RMDir /r "$INSTDIR\ghas"
+    RMDir /r "$INSTDIR\assets"
+    Delete "$INSTDIR\*.pyd"
+    Delete "$INSTDIR\*.dll"
+    Delete "$INSTDIR\*.zip"
+    Delete "$INSTDIR\*.py"
+    Delete "$INSTDIR\*._pth"
+    Delete "$INSTDIR\LICENSE.txt"
+  ${EndIf}
+
   ; ---------------------------------------------------------------- 脏安装自愈
   ; 同一个 runtime 里同时出现 Python 3.8 与 3.12（python38.dll + python312.dll），
   ; 说明上一次装了「另一个族」的包：pythonw.exe 与 site-packages 互相打脸，
@@ -143,13 +161,17 @@ Section "主程序（必需，约 180 MB）" SEC_APP
   ${Else}
     RMDir /r "$INSTDIR\runtime"
     DetailPrint "正在铺 Python 3.8 运行时…"
+    SetOutPath "$INSTDIR\runtime"
     File /r "${STAGE}\runtime\*.*"
   ${EndIf}
 
   RMDir /r "$INSTDIR\app"
   RMDir /r "$INSTDIR\updater"
+  SetOutPath "$INSTDIR\app"
   File /r "${STAGE}\app\*.*"
+  SetOutPath "$INSTDIR\updater"
   File /r "${STAGE}\updater\*.*"
+  SetOutPath "$INSTDIR"
   File "${STAGE}\update.exe"
   ; 启动器：快捷方式指向它，而不是 runtime\pythonw.exe
   ; （pythonw 起不来时，直指它的快捷方式在桌面上会变成一张白纸，双击也没任何提示）

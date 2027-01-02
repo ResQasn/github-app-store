@@ -6,7 +6,7 @@ import sys
 
 APP_NAME = "GitHub App Store"
 APP_ID = "GitHubAppStore"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 APP_TAGLINE = "把 GitHub 变成你的应用商店"
 APP_REPO = "https://github.com"
 
