@@ -14,7 +14,7 @@
 !define STAGE "/home/user/tmp/ps6build/stage/GitHubAppStore"
 !define APP "GitHub App Store"
 !define APPID "GitHubAppStore"
-!define VER "1.2.32"
+!define VER "1.2.33"
 !define PUBLISHER "GitHub App Store"
 
 !include "MUI2.nsh"
@@ -170,20 +170,37 @@ Section "主程序（必需，约 210 MB）" SEC_APP
   WriteRegStr HKCU "Software\${APPID}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\${APPID}" "Version" "${VER}"
 
-  ; 装机自检：确认自带运行时能加载 PyQt5、翻译库、离线目录
-  DetailPrint "自检运行时环境（Python / PyQt5 / 翻译库 / 离线目录）…"
+  ; 装机自检：确认自带运行时能加载界面库、翻译库、离线目录。
+  ; 两种「不通过」要分开看：
+  ;   退出码是数字 → 脚本确实跑起来了，环境有问题，值得告诉用户；
+  ;   "error"      → python.exe 根本没被创建（安全软件拦截 / 缺 VC 运行库 / 权限），
+  ;                  不是程序本身的问题，弹「可能启动不了」只会吓人，写进日志就好。
+  DetailPrint "自检运行时环境（Python / 界面库 / 翻译库 / 离线目录）…"
   nsExec::ExecToStack '"$INSTDIR\runtime\python.exe" "$INSTDIR\app\win_selfcheck.py"'
   Pop $0
   Pop $1
   DetailPrint "自检退出码 $0"
-  ${If} $0 != 0
-    ${If} ${Silent}
-      DetailPrint "自检未通过（退出码 $0），详见 $INSTDIR\app\selfcheck.log"
-    ${Else}
-    MessageBox MB_ICONEXCLAMATION "运行时自检没通过，程序可能启动不了。$\r$\n$\r$\n$1$\r$\n$\r$\n请把这段信息发给开发者；也可以继续安装，在安装目录运行 runtime\python.exe app\win_selfcheck.py 复现（日志在 app\selfcheck.log）。"
+  ${If} $0 == "error"
+    ; 安全软件对刚解出来的近 200 MB 运行时通常还在扫，隔一秒再给一次机会
+    Sleep 1200
+    nsExec::ExecToStack '"$INSTDIR\runtime\python.exe" "$INSTDIR\app\win_selfcheck.py"'
+    Pop $0
+    Pop $1
+    DetailPrint "自检重试退出码 $0"
+  ${EndIf}
+  ${If} $0 == "error"
+    DetailPrint "自检没能启动 python.exe（多为安全软件拦截或系统缺 Universal C Runtime），安装照常完成。"
+    FileOpen $9 "$INSTDIR\app\selfcheck.log" w
+    FileWrite $9 "自检没能在安装阶段启动 runtime\python.exe（nsExec 返回 error）。$\r$\n"
+    FileWrite $9 "常见原因：安全软件对刚解压的运行时还在扫描；系统缺 Universal C Runtime（Win7 需要 KB2999226 或装一次 vc_redist）；安装目录被占用。$\r$\n"
+    FileWrite $9 "程序文件已完整写入，双击程序即可尝试启动。$\r$\n"
+    FileClose $9
+  ${ElseIf} $0 != 0
+    DetailPrint "自检未通过（退出码 $0）：$1"
+    ${IfNot} ${Silent}
+      MessageBox MB_ICONEXCLAMATION "运行时自检没通过（退出码 $0），详细日志已经写到安装目录的 app\selfcheck.log。$\r$\n$\r$\n$1"
     ${EndIf}
   ${EndIf}
-
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "DisplayName" "${APP}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}" "DisplayIcon" "$INSTDIR\app\assets\ghas.ico"
