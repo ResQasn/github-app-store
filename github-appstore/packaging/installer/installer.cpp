@@ -14,6 +14,10 @@
 #include <shlwapi.h>
 #include <objbase.h>
 #include <gdiplus.h>
+
+#ifndef USE_GDI_TEXT
+#define USE_GDI_TEXT 1          // 1=直接用系统 GDI 画字（不依赖任何字体族对象，最稳）
+#endif
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -34,6 +38,7 @@ static const int WH     = CARD_H + PAD * 2;
 
 static int  g_scale100 = 100;            // DPI 缩放
 static inline int S(int v) { return MulDiv(v, g_scale100, 100); }
+static inline REAL SF(REAL v) { return v * g_scale100 / 100.0f; }
 
 #ifndef APP_VERSION_W
 #define APP_VERSION_W L"1.3.2"
@@ -452,45 +457,74 @@ static int CALLBACK FontEnumCB(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARA
 }
 
 static bool FontInstalled(const wchar_t* name) {
+    DBG(L"fi> %s", name);
     HDC dc = GetDC(NULL);
+    DBG(L"fi dc=%p", (void*)dc);
     LOGFONTW lf = {0};
     lf.lfCharSet = DEFAULT_CHARSET;
     wcsncpy(lf.lfFaceName, name, 31);
     bool found = false;
     EnumFontFamiliesExW(dc, &lf, FontEnumCB, (LPARAM)&found, 0);
     ReleaseDC(NULL, dc);
+    DBG(L"fi< %s = %d", name, (int)found);
     return found;
 }
 
-static void LoadVisuals() {
-    DBG(L"vis0");
-    DBG(L"installed yaheiUI=%d yahei=%d segoe=%d", (int)FontInstalled(L"Microsoft YaHei UI"),
-        (int)FontInstalled(L"Microsoft YaHei"), (int)FontInstalled(L"Segoe UI"));
-#ifdef FORCE_GENERIC
-    DBG(L"vis: force generic");
-    g_famBody = new FontFamily();
-#elif defined(FORCE_FONT_NAME)
-    DBG(L"vis: forced font");
-    g_famBody = new FontFamily(FORCE_FONT_NAME);
-#else
-    if (FontInstalled(L"Microsoft YaHei UI")) {
-        DBG(L"vis: use YaHei UI");
-        g_famBody = new FontFamily(L"Microsoft YaHei UI");
-    } else if (FontInstalled(L"Microsoft YaHei")) {
-        DBG(L"vis: use YaHei");
-        g_famBody = new FontFamily(L"Microsoft YaHei");
-    } else if (FontInstalled(L"Segoe UI")) {
-        DBG(L"vis: use Segoe");
-        g_famBody = new FontFamily(L"Segoe UI");
-    } else {
-        DBG(L"vis: use generic");
-        g_famBody = new FontFamily();
+static FontFamily* TryFamily(const wchar_t* name) {
+    FontFamily* f = new FontFamily(name);
+    if (f->GetLastStatus() != Ok) {
+        DBG(L"font: %s bad status %d", name, (int)f->GetLastStatus());
+        delete f;
+        return NULL;
     }
-#endif
-    DBG(L"vis: family constructed");
-    g_famBold = g_famBody;
-    DBG(L"vis: fam=%p", (void*)g_famBody);
+    Font probe(f, 20, FontStyleRegular, UnitPixel);
+    if (probe.GetLastStatus() != Ok) {
+        DBG(L"font: %s probe failed %d", name, (int)probe.GetLastStatus());
+        delete f;
+        return NULL;
+    }
+    DBG(L"font: use %s", name);
+    return f;
+}
 
+static FontFamily* PickFamily() {
+    static const wchar_t* kNames[] = { L"Microsoft YaHei UI", L"Microsoft YaHei",
+                                       L"Segoe UI", L"Tahoma", L"Arial" };
+    for (int i = 0; i < 5; ++i) {
+        if (!FontInstalled(kNames[i])) continue;
+        FontFamily* f = TryFamily(kNames[i]);
+        if (f) return f;
+    }
+    FontFamily* wqy = TryFamily(L"WenQuanYi Micro Hei");      // wine / 精简系统兜底
+    if (wqy) return wqy;
+    DBG(L"font: fallback generic");
+    return (FontFamily*)FontFamily::GenericSansSerif();
+}
+
+static const FontFamily* FAM() {
+    return g_famBody ? g_famBody : FontFamily::GenericSansSerif();
+}
+
+static void LoadVisuals() {
+    DBG(L"vis enter");
+#if USE_GDI_TEXT
+    g_famBody = NULL;                 // 文字走 GDI，不需要字体族（也避开族对象无效的坑）
+    g_famBold = NULL;
+    DBG(L"vis: gdi text mode");
+#else
+#ifdef FORCE_GENERIC
+    g_famBody = (FontFamily*)FontFamily::GenericSansSerif();
+    DBG(L"font: forced generic");
+#elif defined(FORCE_FONT_NAME)
+    g_famBody = TryFamily(FORCE_FONT_NAME);
+    DBG(L"font: forced %s", FORCE_FONT_NAME);
+#else
+    g_famBody = PickFamily();
+#endif
+    g_famBold = g_famBody;
+#endif
+    if (g_famBody) DBG(L"vis: fam=%p status=%d", (void*)g_famBody, (int)g_famBody->GetLastStatus());
+    DBG(L"vis: before logo");
     DWORD sz = 0;
     const void* d = ResData(L"LOGO", L"PNG", &sz);
     DBG(L"vis: logo res=%p size=%lu", d, (unsigned long)sz);
@@ -510,6 +544,16 @@ static void LoadVisuals() {
     }
 }
 
+// 先量尺寸再画：量不出尺寸说明这个 Font 实际不可用（GDI+ 会返回 Ok 但不落像素）
+static bool TextOk(Graphics& g, const wchar_t* s, Font& f, RectF box,
+                   StringFormat& fmt, SolidBrush& b) {
+    if (f.GetLastStatus() != Ok) return false;
+    RectF m;
+    if (g.MeasureString(s, -1, &f, PointF(0, 0), &fmt, &m) != Ok) return false;
+    if (m.Width < 0.5f || m.Height < 0.5f) return false;
+    return g.DrawString(s, -1, &f, box, &fmt, &b) == Ok;
+}
+
 static void Text(Graphics& g, const wchar_t* s, Font& f, RectF box, Color c,
                  StringAlignment h = StringAlignmentCenter,
                  StringAlignment v = StringAlignmentCenter) {
@@ -518,7 +562,29 @@ static void Text(Graphics& g, const wchar_t* s, Font& f, RectF box, Color c,
     fmt.SetAlignment(h);
     fmt.SetLineAlignment(v);
     fmt.SetFormatFlags(StringFormatFlagsNoWrap);
-    g.DrawString(s, -1, &f, box, &fmt, &b);
+    if (USE_GDI_TEXT == 0 && TextOk(g, s, f, box, fmt, b)) return;
+    if (USE_GDI_TEXT == 0) {
+        Font alt(FontFamily::GenericSansSerif(), f.GetSize(), f.GetStyle(), UnitPixel);
+        if (TextOk(g, s, alt, box, fmt, b)) return;
+    }
+    // 最后一道：直接用 GDI 画，字体名交给系统去替换，保证字一定能出来
+    HDC dc = g.GetHDC();
+    if (!dc) return;
+    int px = (int)(f.GetSize() + 0.5f);
+    if (px < 8) px = 8;
+    HFONT hf = CreateFontW(-px, 0, 0, 0, (f.GetStyle() & FontStyleBold) ? FW_BOLD : FW_NORMAL,
+                           0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+                           CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
+    HGDIOBJ oldF = SelectObject(dc, hf);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(c.GetR(), c.GetG(), c.GetB()));
+    RECT rc = { (LONG)box.X, (LONG)box.Y, (LONG)(box.X + box.Width), (LONG)(box.Y + box.Height) };
+    UINT flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+    flags |= (h == StringAlignmentNear) ? DT_LEFT : (h == StringAlignmentFar ? DT_RIGHT : DT_CENTER);
+    DrawTextW(dc, s, -1, &rc, flags);
+    SelectObject(dc, oldF);
+    DeleteObject(hf);
+    g.ReleaseHDC(dc);
 }
 
 static RectF CardRect(double x, double y, double w, double h) { return RectF((REAL)x, (REAL)y, (REAL)w, (REAL)h); }
@@ -579,7 +645,7 @@ static void DrawLang(Graphics& g) {
     RRect(g, r, 8, &bg);
     Pen pen(Color(255, 0xD8, 0xDE, 0xE4), (REAL)S(1));
     StrokeRRect(g, r, 8, &pen);
-    Font f(g_famBody, (REAL)S(12), FontStyleRegular, UnitPixel);
+    Font f(FAM(), (REAL)S(12), FontStyleRegular, UnitPixel);
     Text(g, gapp.lang == 0 ? L"中文（简体）" : L"English", f,
          RectF(r.X + 10, r.Y, r.Width - 40, r.Height), Color(255, 0x24, 0x29, 0x2F),
          StringAlignmentNear);
@@ -593,7 +659,7 @@ static void DrawLang(Graphics& g) {
         RRect(g, panel, 8, &pb);
         Pen bpen(Color(255, 0xD8, 0xDE, 0xE4), (REAL)S(1));
         StrokeRRect(g, panel, 8, &bpen);
-        Font fi(g_famBody, (REAL)S(12), FontStyleRegular, UnitPixel);
+        Font fi(FAM(), (REAL)S(12), FontStyleRegular, UnitPixel);
         for (int i = 0; i < 2; ++i) {
             RectF it = RLangItem(i);
             if (gapp.hover == HIT_LANG0 + i) {
@@ -620,9 +686,9 @@ static void DrawLogo(Graphics& g, REAL cx, REAL cy, REAL size) {
 
 static void DrawWelcome(Graphics& g) {
     DrawLogo(g, PAD + CARD_W / 2.0f, PAD + 116, S(84));
-    Font fName(g_famBold, (REAL)S(27), FontStyleBold, UnitPixel);
+    Font fName(g_famBold, (REAL)S(28), FontStyleBold, UnitPixel);
     Text(g, STR[gapp.lang].name, fName, CardRect(PAD, PAD + 168, CARD_W, 40), Color(255, 0x1B, 0x1F, 0x23));
-    Font fSub(g_famBody, (REAL)S(13.5f), FontStyleRegular, UnitPixel);
+    Font fSub(FAM(), SF(14.5f), FontStyleRegular, UnitPixel);
     Text(g, STR[gapp.lang].tagline, fSub, CardRect(PAD, PAD + 206, CARD_W, 26), Color(255, 0x57, 0x60, 0x6A));
 
     RectF rb = RInstall();
@@ -657,14 +723,14 @@ static void DrawWelcome(Graphics& g) {
         g.DrawLine(&wp, box.X + 4, box.Y + 9, box.X + 7.5f, box.Y + 12.5f);
         g.DrawLine(&wp, box.X + 7.5f, box.Y + 12.5f, box.X + 13, box.Y + 5);
     }
-    Font fc(g_famBody, (REAL)S(12.5f), FontStyleRegular, UnitPixel);
+    Font fc(FAM(), SF(13.5f), FontStyleRegular, UnitPixel);
     Text(g, STR[gapp.lang].custom, fc, RectF(rc.X + 26, rc.Y, 160, rc.Height),
          Color(255, 0x3A, 0x40, 0x46), StringAlignmentNear);
 
     // 路径提示
     std::wstring shown = gapp.customPath ? gapp.dest : gapp.appDefault;
     if (!shown.empty()) {
-        Font fp(g_famBody, (REAL)S(10.5f), FontStyleRegular, UnitPixel);
+        Font fp(FAM(), SF(12.0f), FontStyleRegular, UnitPixel);
         Text(g, shown.c_str(), fp, CardRect(PAD + 24, PAD + CARD_H - 30, CARD_W - 48, 20),
              Color(255, 0x8B, 0x94, 0x9E), StringAlignmentNear);
     }
@@ -688,10 +754,10 @@ static void DrawInstalling(Graphics& g) {
     Text(g, buf, fp, CardRect(PAD + CARD_W - 96, PAD + 202, 44, 22),
          Color(255, 0x2D, 0xA4, 0x4E), StringAlignmentFar);
 
-    Font fs(g_famBody, (REAL)S(13), FontStyleRegular, UnitPixel);
+    Font fs(FAM(), (REAL)S(13), FontStyleRegular, UnitPixel);
     Text(g, STR[gapp.lang].installing, fs, CardRect(PAD, PAD + 224, CARD_W, 26),
          Color(255, 0x3A, 0x40, 0x46));
-    Font fd(g_famBody, (REAL)S(11), FontStyleRegular, UnitPixel);
+    Font fd(FAM(), (REAL)S(11), FontStyleRegular, UnitPixel);
     Text(g, STR[gapp.lang].based, fd, CardRect(PAD, PAD + 306, CARD_W, 22),
          Color(255, 0x9A, 0xA2, 0xAC));
 }
@@ -700,7 +766,7 @@ static void DrawDone(Graphics& g) {
     DrawLogo(g, PAD + CARD_W / 2.0f, PAD + 96, S(62));
     Font ft(g_famBold, (REAL)S(18), FontStyleBold, UnitPixel);
     Text(g, STR[gapp.lang].done, ft, CardRect(PAD, PAD + 136, CARD_W, 30), Color(255, 0x1B, 0x1F, 0x23));
-    Font fd(g_famBody, (REAL)S(11), FontStyleRegular, UnitPixel);
+    Font fd(FAM(), (REAL)S(11), FontStyleRegular, UnitPixel);
     Text(g, gapp.dest.c_str(), fd, CardRect(PAD + 24, PAD + 166, CARD_W - 48, 20),
          Color(255, 0x8B, 0x94, 0x9E));
 
@@ -714,10 +780,10 @@ static void DrawDone(Graphics& g) {
     p.AddArc(rb.X, rb.Y + rb.Height - d, d, d, 90, 90);
     p.CloseFigure();
     g.FillPath(&fill, &p);
-    Font fb(g_famBold, (REAL)S(14.5f), FontStyleBold, UnitPixel);
+    Font fb(g_famBold, SF(14.5f), FontStyleBold, UnitPixel);
     Text(g, STR[gapp.lang].run, fb, rb, Color(255, 255, 255, 255));
 
-    Font fq(g_famBody, (REAL)S(12.5f), FontStyleRegular, UnitPixel);
+    Font fq(FAM(), SF(13.5f), FontStyleRegular, UnitPixel);
     Text(g, STR[gapp.lang].close, fq, RQuit(), Color(255, 0x57, 0x60, 0x6A));
 }
 
@@ -725,7 +791,7 @@ static void DrawFail(Graphics& g) {
     DrawLogo(g, PAD + CARD_W / 2.0f, PAD + 96, S(62));
     Font ft(g_famBold, (REAL)S(17), FontStyleBold, UnitPixel);
     Text(g, STR[gapp.lang].failed, ft, CardRect(PAD, PAD + 136, CARD_W, 30), Color(255, 0xB3, 0x23, 0x18));
-    Font fd(g_famBody, (REAL)S(11.5f), FontStyleRegular, UnitPixel);
+    Font fd(FAM(), SF(12.0f), FontStyleRegular, UnitPixel);
     Text(g, gapp.err.c_str(), fd, CardRect(PAD + 40, PAD + 168, CARD_W - 80, 44),
          Color(255, 0x57, 0x60, 0x6A));
     RectF rb = RRun();
@@ -736,6 +802,7 @@ static void DrawFail(Graphics& g) {
 }
 
 static void Render() {
+    DBG(L"render>");
     Bitmap bmp(WW, WH, PixelFormat32bppPARGB);
     Graphics g(&bmp);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -756,7 +823,8 @@ static void Render() {
     RRect(g, CardRect(PAD, PAD, CARD_W, CARD_H), 18, &card);
 
     // 顶栏
-    Font ft(g_famBody, (REAL)S(11.5f), FontStyleRegular, UnitPixel);
+    Font ft(FAM(), SF(12.0f), FontStyleRegular, UnitPixel);
+
     Text(g, STR[gapp.lang].setup, ft, CardRect(PAD + 22, PAD + 14, 300, 24),
          Color(255, 0x6A, 0x73, 0x7D), StringAlignmentNear);
 
@@ -771,8 +839,10 @@ static void Render() {
         default: DrawFail(g); break;
     }
 
+    DBG(L"draw ok");
 #ifdef SAVE_PNG
     SaveShot(bmp, L"ghas_render.png");
+    DBG(L"shot ok");
 #endif
     // 提交到分层窗口
     HDC memDC = CreateCompatibleDC(g_screenDC);
@@ -975,6 +1045,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     DBG(L"payload ok %d files", (int)g_entries.size());
     LoadVisuals();
     DBG(L"visuals ok logo=%p fam=%p", (void*)g_logo, (void*)g_famBody);
+    if (wcsstr(GetCommandLineW(), L"--silent")) {   // 无界面静默安装（自动化/自检用）
+        DBG(L"silent begin dest=%s", gapp.dest.c_str());
+        InstallThread(NULL);
+        DBG(L"silent end");
+        return 0;
+    }
     g_screenDC = GetDC(NULL);
 
     WNDCLASSEXW wc = {0};
