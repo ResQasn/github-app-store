@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from concurrent.futures import ThreadPoolExecutor
+
 import requests
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
@@ -23,6 +25,8 @@ from .constants import APP_NAME, UPSTREAM, USER_AGENT, current_platform
 from .update import accelerated_sources
 
 _CHUNK = 128 * 1024
+_SEG_MIN = 3 * 1024 * 1024      # 小于 3 MB 不值得开多连接
+_MAX_SEGS = 6                   # 单文件最多 6 条连接
 
 
 class _Cancelled(Exception):
@@ -86,7 +90,7 @@ class _DownloadTask(QRunnable):
                     return
                 job.source = label
                 try:
-                    written = self._stream(job, manager, part, url)
+                    written = self._stream_fast(job, manager, part, url)
                     break
                 except _Cancelled:
                     manager.sig_state.emit(job.key, "paused", "")
@@ -117,6 +121,111 @@ class _DownloadTask(QRunnable):
             manager.sig_state.emit(job.key, "done", "")
         except Exception as exc:  # noqa: BLE001
             manager.sig_state.emit(job.key, "error", str(exc) or exc.__class__.__name__)
+
+    # ---------------------------------------------------------------- 多连接加速
+    def _probe(self, job, manager, url: str) -> tuple[int, bool]:
+        """探一下文件多大、支不支持分段。"""
+        headers = {"User-Agent": USER_AGENT, "Accept": "*/*", "Range": "bytes=0-0"}
+        with requests.get(url, stream=True, headers=headers, timeout=(8, 25),
+                          proxies=manager.proxies(), allow_redirects=True) as resp:
+            if resp.status_code == 206:
+                cr = resp.headers.get("Content-Range", "")
+                total = int(cr.split("/")[-1]) if "/" in cr else 0
+                return total, total > 0
+            total = int(resp.headers.get("Content-Length") or 0)
+            return total, False
+
+    def _stream_fast(self, job, manager, part: Path, url: str) -> int:
+        """先试多连接分段下载；不行就退回单连接（逻辑完全沿用 _stream）。"""
+        try:
+            total, ranged = self._probe(job, manager, url)
+        except Exception:
+            return self._stream(job, manager, part, url)
+        if not ranged or total < _SEG_MIN:
+            return self._stream(job, manager, part, url)
+
+        segs = min(_MAX_SEGS, max(2, total // _SEG_MIN))
+        step = total // segs
+        bounds = []
+        for i in range(segs):
+            start = i * step
+            end = total - 1 if i == segs - 1 else start + step - 1
+            bounds.append((start, end))
+
+        pieces = [Path(str(part) + f".p{i}") for i in range(segs)]
+        lock = threading.Lock()
+        counts = []
+        for pc in pieces:
+            counts.append(pc.stat().st_size if pc.exists() else 0)
+        if any(c > bound[1] - bound[0] + 1 for c, bound in zip(counts, bounds)):
+            # 分片大小对不上（文件变了），全部重来
+            for pc in pieces:
+                pc.unlink(missing_ok=True)
+            counts = [0] * segs
+        job.total = total
+        manager.sig_progress.emit(job.key, sum(counts), total, time.time())
+        last_emit = [0.0]
+
+        def worker(i: int) -> None:
+            start, end = bounds[i]
+            got = counts[i]
+            pc = pieces[i]
+            if got > end - start + 1:
+                got = 0
+                pc.unlink(missing_ok=True)
+            if got >= end - start + 1:
+                return
+            headers = {"User-Agent": USER_AGENT, "Accept": "*/*",
+                       "Range": f"bytes={start + got}-{end}"}
+            with requests.get(url, stream=True, headers=headers, timeout=(8, 30),
+                              proxies=manager.proxies(), allow_redirects=True) as resp:
+                if resp.status_code not in (200, 206):
+                    raise RuntimeError(f"HTTP {resp.status_code}")
+                if resp.status_code == 200:
+                    raise RuntimeError("服务器不肯分段")
+                with open(pc, "ab") as fh:
+                    for chunk in resp.iter_content(_CHUNK):
+                        if job.cancel.is_set():
+                            raise _Cancelled()
+                        if not chunk:
+                            continue
+                        fh.write(chunk)
+                        with lock:
+                            counts[i] += len(chunk)
+                            done = sum(counts)
+                        now = time.time()
+                        if now - last_emit[0] >= 0.12:
+                            last_emit[0] = now
+                            manager.sig_progress.emit(job.key, done, total, now)
+
+        try:
+            with ThreadPoolExecutor(max_workers=segs) as pool:
+                futures = [pool.submit(worker, i) for i in range(segs)]
+                for f in futures:
+                    f.result()
+        except _Cancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 分段失败就删干净重来
+            for pc in pieces:
+                pc.unlink(missing_ok=True)
+            raise exc
+        # 合并分片
+        with open(part, "wb") as out:
+            for pc in pieces:
+                with open(pc, "rb") as fh:
+                    while True:
+                        blk = fh.read(1024 * 1024)
+                        if not blk:
+                            break
+                        out.write(blk)
+        for pc in pieces:
+            pc.unlink(missing_ok=True)
+        size = part.stat().st_size
+        if size != total:
+            part.unlink(missing_ok=True)
+            raise RuntimeError(f"分段结果不对（{size}/{total}）")
+        manager.sig_progress.emit(job.key, total, total, time.time())
+        return size
 
     def _stream(self, job: "DownloadJob", manager: "DownloadManager", part: Path, url: str) -> int:
         """从一条线路里把字节拉到 .part；失败抛异常（已写入的字节保留，换线路还能续）。"""

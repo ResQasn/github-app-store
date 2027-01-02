@@ -1,0 +1,4 @@
+#include <windows.h>
+1 ICON "../res/app.ico"
+LOGO PNG "../res/logo.png"
+PAYLOAD RCDATA "../build/payload_qt5.pk"

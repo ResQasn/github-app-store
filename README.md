@@ -31,8 +31,8 @@ GitHub 是全世界最大的开源软件仓库，但它不是应用商店：找�
 
 | 版本 | 适用系统 | 安装包 |
 |---|---|---|
-| 主版 | Windows 10 / 11 | `GitHubAppStore_v1.3.0_Setup.exe`（52.9 MB） |
-| Win7 版 | Windows 7 / 8 / 8.1 / 10 / 11 | `GitHubAppStore_v1.3.0_Setup_for_Win7.exe`（39.1 MB） |
+| 主版 | Windows 10 / 11 | `GitHubAppStore_v1.3.2_Setup.exe`（57.9 MB） |
+| Win7 版 | Windows 7 / 8 / 8.1 / 10 / 11 | `GitHubAppStore_v1.3.2_Setup_for_Win7.exe`（45.3 MB） |
 
 两个安装包都在 [Releases](../../releases) 里。界面和功能完全一致，区别只在运行时：主版用 Python 3.12 + PySide6（Qt 6），Win7 版用 Python 3.8 + PyQt5（Qt 5.15）。
 
@@ -56,7 +56,7 @@ github-appstore/            PySide6 主版（Python 3.12）
     arrivals.py             "每 15 小时上新 2 个"的轮换
     ui/                     发现、搜索、详情、我的应用、发布、设置
   tools/                    smoke.py / test_v2.py / test_v11.py / build_catalog.py / build_win_ps6.py / release.py
-  packaging/                NSIS 安装脚本
+  packaging/                自研安装器（installer/）+ 旧 NSIS 脚本（legacy_nsis/）
 
 github-appstore-qt5/        PyQt5 兼容版（Python 3.8，覆盖 Win7）
   tools/sync_from_pyside6.py    两版同步：复制 + 机械转换（PySide6 → PyQt5）
