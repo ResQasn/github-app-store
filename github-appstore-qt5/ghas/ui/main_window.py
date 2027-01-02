@@ -412,6 +412,8 @@ class MainWindow(FramelessWindow):
         self.toast = Toast(self)
 
         self._set_page_meta("store")
+        # 启动时直接落在发现页，但没走过 _show_page，侧栏的「当前页」高亮就不会被设置。
+        self.sidebar.set_active("store")
 
         self._palette: CommandPalette | None = None
         # Ctrl+K / ⌘K：命令面板（本地目录即时搜索 + owner/repo 直达）
@@ -516,6 +518,40 @@ class MainWindow(FramelessWindow):
             self._apply_theme_subtree(page)
         if hasattr(page, "on_shown"):
             page.on_shown()
+        self._animate_page(page)
+
+    # ---------------------------------------------------------------- 切页过渡
+    def _animate_page(self, page: QWidget) -> None:
+        """新页面 170 ms 淡入。
+
+        结束后必须把 QGraphicsOpacityEffect 摘掉：挂着它整页每帧都要离屏重绘一次，
+        滚动、换主题都会明显掉帧（这条踩过）。窗口动画开关一起管这个。
+        """
+        if not getattr(ctx().settings, "window_anim", True):
+            return
+        if not page.isVisible():
+            return
+        try:
+            effect = QGraphicsOpacityEffect(page)
+            effect.setOpacity(0.0)
+            page.setGraphicsEffect(effect)
+            anim = QPropertyAnimation(effect, b"opacity", self)
+            anim.setDuration(170)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(QEasingCurve.OutCubic)
+            anim.finished.connect(lambda p=page: self._clear_fade(p))
+            anim.start(QPropertyAnimation.DeleteWhenStopped)
+            self._page_fade = anim
+        except RuntimeError:
+            pass
+
+    @staticmethod
+    def _clear_fade(page: QWidget) -> None:
+        try:
+            page.setGraphicsEffect(None)
+        except RuntimeError:
+            pass
 
     def _ensure_settings_page(self) -> None:
         """第一次进设置页时才构造（省掉首屏约 260 ms 的构建时间）。"""

@@ -274,6 +274,7 @@ QPushButton#iconBtn:hover { background-color: $surface_hover; }
 /* ------------------------------ 按钮 ------------------------------ */
 QPushButton#getBtn {
     background-color: $accent;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 $accent, stop:1 $accent_hover);
     color: $accent_text;
     border: none;
     border-radius: 8px;
@@ -290,6 +291,7 @@ QPushButton#getBtn[state="installed"] {
 
 QPushButton#primaryBtn {
     background-color: $accent;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 $accent, stop:1 $accent_hover);
     color: $accent_text;
     border: none;
     border-radius: 10px;
@@ -378,7 +380,8 @@ QFrame#card {
     border: 1px solid $border;
     border-radius: 14px;
 }
-QFrame#card:hover { border: 1px solid $border_strong; background-color: $surface_hover; }
+QFrame#card:hover { border: 1px solid $accent_border; background-color: $surface_hover; }
+QFrame#card:hover QLabel#cardTitle { color: $accent_hover; }
 
 QFrame#cardHoverLayer { background-color: transparent; border: none; }
 
@@ -520,7 +523,7 @@ QScrollArea > QWidget > QWidget { background-color: transparent; }
 
 QScrollBar:vertical {
     background: transparent;
-    width: 10px;
+    width: 8px;
     margin: 2px 1px 2px 0;
 }
 QScrollBar::handle:vertical {
@@ -534,7 +537,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: trans
 
 QScrollBar:horizontal {
     background: transparent;
-    height: 10px;
+    height: 8px;
     margin: 0 2px 1px 2px;
 }
 QScrollBar::handle:horizontal {

@@ -14,7 +14,7 @@
 !define STAGE "/home/user/tmp/winbuild/stage/GitHubAppStore"
 !define APP "GitHub App Store"
 !define APPID "GitHubAppStore"
-!define VER "1.2.34"
+!define VER "1.3.0"
 !define PUBLISHER "GitHub App Store"
 
 !include "MUI2.nsh"
@@ -44,8 +44,12 @@ VIAddVersionKey "LegalCopyright" "开源示例程序，安装包不含翻译模�
 !define MUI_ICON "${STAGE}\app\assets\ghas.ico"
 !define MUI_UNICON "${STAGE}\app\assets\ghas.ico"
 !define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_BITMAP "install\header.bmp"
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_WELCOMEFINISHPAGE_BITMAP "install\welcome.bmp"
+!define MUI_BGCOLOR "FFFFFF"
 !define MUI_WELCOMEPAGE_TITLE "安装 ${APP}"
-!define MUI_WELCOMEPAGE_TEXT "给 Windows 7 和老机器准备的同一套应用商店。$\r$\n$\r$\n· 浏览 1007 个开源桌面软件，看说明、挑版本、直接下官方安装包$\r$\n· 内置离线目录，不联网也能先逛；六条免 Token 的国内线路自动加速$\r$\n· README 一键译成中文，用随程序内置的小模型本地推理，不联网$\r$\n$\r$\n自带 Python 3.8 运行时，不需要你另装 Python；不需要管理员权限，不写系统目录。"
+!define MUI_WELCOMEPAGE_TEXT "给 Windows 7 和老机器准备的同一套应用商店。$\r$\n$\r$\n· 收录 2500+ 个开源桌面软件，10 个分类随便翻，看说明、挑版本、直接下官方安装包$\r$\n· 内置离线目录，不联网也能先逛；六条免 Token 的国内线路自动加速$\r$\n· README 一键译成中文，用随程序内置的小模型本地推理，不联网$\r$\n$\r$\n自带 Python 3.8 运行时，不需要你另装 Python；不需要管理员权限，不写系统目录。"
 !define MUI_FINISHPAGE_TITLE "装好了"
 !define MUI_FINISHPAGE_TEXT "${APP} 已安装到：$\r$\n$INSTDIR$\r$\n$\r$\n想看使用说明，见安装目录里的「使用说明.txt」。$\r$\n内置翻译模型若已下载，现在就能离线翻译 README；没下也没关系，第一次点「译成中文」会提示下载。"
 !define MUI_FINISHPAGE_RUN
@@ -236,7 +240,7 @@ SectionEnd
 ; ---------------------------------------------------------------- 组件说明
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_APP} \
-    "主程序 + 自带 Python 3.8.10 运行时（不需要另装 Python，Win7 也能跑）。无边框圆角窗口、深浅双主题、断点续传下载、1007 个应用离线目录。"
+    "主程序 + 自带 Python 3.8.10 运行时（不需要另装 Python，Win7 也能跑）。无边框圆角窗口、深浅双主题、断点续传下载、2500 多个应用离线目录。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MODEL} \
     "内置翻译模型 Opus-MT 英中（int8，79 MB）。装上之后 README 翻译完全离线，不联网、不要 Key。取消勾选也能装完，之后在 设置 → 翻译 里再下；想更准还能切到 601 MB 的标准档。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESK} "在桌面放一个快捷方式。开始菜单里的快捷方式总会创建。"
