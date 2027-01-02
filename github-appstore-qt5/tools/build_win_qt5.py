@@ -238,7 +238,10 @@ def build() -> int:
         updater_dst.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / "updater" / "main.pyw", updater_dst / "main.pyw")
         shutil.copy2(ROOT / "packaging" / "update.exe", DEST / "update.exe")
-        log("已放入 updater/main.pyw 与 update.exe")
+        launcher = ROOT / "packaging" / "GitHubAppStore.exe"
+        if launcher.is_file():
+            shutil.copy2(launcher, DEST / "GitHubAppStore.exe")  # 快捷方式指向它
+        log("已放入 updater/main.pyw、update.exe 与启动器 GitHubAppStore.exe")
     else:
         log("!! 缺少 updater/main.pyw，自更新会不可用")
 

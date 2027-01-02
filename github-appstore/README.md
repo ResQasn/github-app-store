@@ -6,7 +6,19 @@
 
 ![发现页](assets/store-dark.png)
 
-## v1.2.33（当前版本）
+## v1.2.34（当前版本）
+
+**快捷方式改指启动器：图标不再是白纸，打不开时会用中文说原因。**
+
+- 新增 `GitHubAppStore.exe` 启动器（30 多 KB，NSIS 编译，不依赖任何运行时），
+  桌面与开始菜单都指向它。以前直指 `runtime\pythonw.exe`，那个 exe 加载不起来时
+  Windows 读不出图标（桌面上是白纸）、双击也没任何提示。
+- 启动器先自检 `runtime\python.exe` 能不能跑：缺文件 → 提示重装；缺 Universal C Runtime
+  （Win7 常见）→ 提示装 KB2999226 / vc_redist；被杀软拦 → 提示放白名单；Python 报错 → 原样贴退出码与输出。
+- 一切正常才把 `app\run.py` 交给 `pythonw.exe`，自己退出。
+- 完成页「立即启动」也走启动器。
+
+## v1.2.33
 
 **装完不再被「自检没通过」吓一跳。**
 

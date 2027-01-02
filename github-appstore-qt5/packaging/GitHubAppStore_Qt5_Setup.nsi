@@ -14,7 +14,7 @@
 !define STAGE "/home/user/tmp/winbuild/stage/GitHubAppStore"
 !define APP "GitHub App Store"
 !define APPID "GitHubAppStore"
-!define VER "1.2.33"
+!define VER "1.2.34"
 !define PUBLISHER "GitHub App Store"
 
 !include "MUI2.nsh"
@@ -147,14 +147,17 @@ Section "主程序（必需，约 180 MB）" SEC_APP
   File /r "${STAGE}\app\*.*"
   File /r "${STAGE}\updater\*.*"
   File "${STAGE}\update.exe"
+  ; 启动器：快捷方式指向它，而不是 runtime\pythonw.exe
+  ; （pythonw 起不来时，直指它的快捷方式在桌面上会变成一张白纸，双击也没任何提示）
+  File "${STAGE}\GitHubAppStore.exe"
 
   ; 1.1 版留下的快捷方式（那时带 (Qt5) 后缀），升级时一并清掉
   Delete "$SMPROGRAMS\GitHub App Store (Qt5).lnk"
   Delete "$DESKTOP\GitHub App Store (Qt5).lnk"
 
   CreateDirectory "$SMPROGRAMS"
-  CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\runtime\pythonw.exe" '"$INSTDIR\app\run.py"' \
-                 "$INSTDIR\app\assets\ghas.ico" 0 SW_SHOWNORMAL "" "${APP}"
+  CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\GitHubAppStore.exe" '' \
+                 "$INSTDIR\GitHubAppStore.exe" 0 SW_SHOWNORMAL "" "${APP}"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -226,8 +229,8 @@ SectionEnd
 
 ; ---------------------------------------------------------------- 桌面快捷方式
 Section "创建桌面快捷方式" SEC_DESK
-  CreateShortCut "$DESKTOP\${APP}.lnk" "$INSTDIR\runtime\pythonw.exe" '"$INSTDIR\app\run.py"' \
-                 "$INSTDIR\app\assets\ghas.ico" 0 SW_SHOWNORMAL "" "${APP}"
+  CreateShortCut "$DESKTOP\${APP}.lnk" "$INSTDIR\GitHubAppStore.exe" '' \
+                 "$INSTDIR\GitHubAppStore.exe" 0 SW_SHOWNORMAL "" "${APP}"
 SectionEnd
 
 ; ---------------------------------------------------------------- 组件说明
@@ -241,7 +244,7 @@ SectionEnd
 
 ; ---------------------------------------------------------------- 完成页启动
 Function LaunchApp
-  Exec '"$INSTDIR\runtime\pythonw.exe" "$INSTDIR\app\run.py"'
+  Exec '"$INSTDIR\GitHubAppStore.exe"'
 FunctionEnd
 
 ; ---------------------------------------------------------------- 卸载
